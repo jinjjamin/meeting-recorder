@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14161f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="회의 녹음">
+<title>회의 녹음</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard.min.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- 회의 목록 -->
+<section id="v-list" class="view">
+  <header class="top">
+    <h1>회의 녹음</h1>
+    <button id="b-settings" class="icon" aria-label="설정">
+      <svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Zm7.4-2.5.1-1-.1-1 2.1-1.6-2-3.5-2.5 1a7 7 0 0 0-1.7-1L15 3h-4l-.4 2.6a7 7 0 0 0-1.7 1l-2.5-1-2 3.5L6.5 11l-.1 1 .1 1-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5-2.2-1.9Z"/></svg>
+    </button>
+  </header>
+  <div class="hero">
+    <button id="b-start" class="rec-btn" aria-label="녹음 시작"><span></span></button>
+    <p class="hero-t">눌러서 회의 녹음 시작</p>
+    <p id="support-note" class="note"></p>
+  </div>
+  <h2 class="sub">지난 회의</h2>
+  <ul id="list" class="list"></ul>
+  <p id="empty" class="note center">아직 녹음한 회의가 없어요.</p>
+</section>
+
+<!-- 녹음 중 -->
+<section id="v-rec" class="view" hidden>
+  <header class="top rec-top">
+    <span class="dot"></span>
+    <span id="rec-time" class="time">00:00:00</span>
+    <span id="rec-state" class="state">듣는 중</span>
+  </header>
+  <p class="note warn">화면을 켜둔 채로 두세요. 화면이 꺼지거나 다른 앱으로 가면 받아쓰기가 멈춰요.</p>
+  <ol id="live" class="lines"></ol>
+  <p id="interim" class="interim"></p>
+  <div class="dock">
+    <button id="b-stop" class="stop-btn">■ 녹음 끝내기</button>
+  </div>
+</section>
+
+<!-- 회의 상세 -->
+<section id="v-detail" class="view" hidden>
+  <header class="top">
+    <button id="b-back" class="icon" aria-label="뒤로">
+      <svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg>
+    </button>
+    <input id="d-title" class="title-in" aria-label="회의 제목">
+  </header>
+  <p id="d-meta" class="note pad"></p>
+  <div class="tabs" role="tablist">
+    <button id="t-tr" class="tab on" role="tab">받아쓰기</button>
+    <button id="t-sum" class="tab" role="tab">요약</button>
+  </div>
+
+  <div id="p-tr" class="panel">
+    <p id="tr-hint" class="note pad"></p>
+    <ol id="lines" class="lines tap"></ol>
+    <div class="row pad">
+      <button id="b-copy-tr" class="ghost">받아쓰기 복사</button>
+      <button id="b-del" class="ghost danger">회의 삭제</button>
+    </div>
+  </div>
+
+  <div id="p-sum" class="panel" hidden>
+    <div id="sum" class="sum"></div>
+    <div class="sum-actions">
+      <button id="b-copy-prompt" class="primary">Claude 앱에서 요약하기 (복사)</button>
+      <p class="note">복사한 다음 Claude 앱 대화창에 붙여넣으면 요약해줘요. 받은 요약은 아래 '요약 붙여넣기'로 저장할 수 있어요.</p>
+      <button id="b-paste-sum" class="ghost">요약 붙여넣기</button>
+      <button id="b-api-sum" class="ghost">앱에서 바로 요약 (API 키 필요)</button>
+    </div>
+    <div id="paste-box" class="paste" hidden>
+      <textarea id="paste-in" rows="8" placeholder="Claude가 정리해준 요약을 여기에 붙여넣으세요"></textarea>
+      <div class="row"><button id="b-paste-save" class="primary">저장</button><button id="b-paste-cancel" class="ghost">취소</button></div>
+    </div>
+  </div>
+
+  <div id="player" class="player" hidden>
+    <button id="b-back5" class="icon" aria-label="5초 뒤로">−5</button>
+    <button id="b-play" class="play" aria-label="재생">▶</button>
+    <button id="b-fwd5" class="icon" aria-label="5초 앞으로">+5</button>
+    <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="재생 위치">
+    <span id="p-time" class="ptime">00:00</span>
+  </div>
+  <audio id="audio" preload="auto"></audio>
+</section>
+
+<!-- 설정 -->
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-in">
+    <h2>설정</h2>
+    <label class="check"><input type="checkbox" id="s-audio"> 원본 녹음도 저장하기</label>
+    <p class="note">문장을 눌러 다시 듣는 기능에 필요해요. 일부 휴대폰(특히 아이폰)에서는 녹음과 받아쓰기가 충돌해서 받아쓰기가 안 될 수 있어요. 그럴 땐 꺼주세요.</p>
+    <label for="s-key">Claude API 키 (선택)</label>
+    <input id="s-key" type="password" autocomplete="off" placeholder="sk-ant-...">
+    <p class="note">'앱에서 바로 요약'에만 쓰여요. 이 휴대폰 브라우저에만 저장돼요.</p>
+    <div class="row"><button id="b-s-save" class="primary">저장</button><button id="b-s-close" class="ghost">닫기</button></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="app.js" type="module"></script>
+</body>
+</html>

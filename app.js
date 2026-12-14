@@ -1,0 +1,523 @@
+// 회의 녹음 웹 앱
+// - 휴대폰 브라우저의 음성 인식으로 실시간 받아쓰기
+// - (선택) 원본 녹음 저장 → 문장을 누르면 그 부분부터 재생
+// - 요약: Claude 앱에 붙여넣을 내용 복사, 또는 API 키로 바로 요약
+// 모든 데이터는 이 휴대폰 브라우저(IndexedDB)에만 저장됩니다.
+
+const $ = (id) => document.getElementById(id);
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const UA = navigator.userAgent;
+const IS_IOS = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const IS_ANDROID = /Android/.test(UA);
+const CLAUDE_MODEL = "claude-opus-5-5";
+const SDK_URL = "https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.15.0/+esm";
+
+const SUMMARY_PROMPT = `너는 회의록을 정리하는 비서야. 아래는 회의를 휴대폰 음성 인식으로 받아쓴 텍스트야.
+잘못 들린 단어, 끊긴 문장, 누가 말했는지 구분이 없는 부분이 있을 수 있어. 문맥으로 자연스럽게 이해하되,
+없는 내용을 지어내지 마. 확실하지 않은 내용은 '확인 필요'에 넣어.
+
+아래 형식의 마크다운으로, 한국어로 정리해. 각 항목 끝에는 근거가 되는 시간을 [00:12:34]처럼 붙여.
+해당 내용이 없는 항목은 '없음'이라고만 써.
+
+## 한 줄 요약
+## 주요 내용
+(안건/주제별로 묶어서 핵심만 bullet로)
+## 결정 사항
+## 할 일
+(- [ ] 할 일 — 담당자 / 기한. 언급이 없으면 '담당자 미정', '기한 미정')
+## 확인 필요
+(잘 안 들렸거나 애매해서 다시 들어볼 만한 부분)`;
+
+// ------------------------------------------------------------ 작은 도우미
+const pad = (n) => String(n).padStart(2, "0");
+const fmt = (s) => { s = Math.max(0, Math.floor(s)); return `${pad(s / 3600 | 0)}:${pad(s % 3600 / 60 | 0)}:${pad(s % 60)}`; };
+const fmtShort = (s) => { s = Math.max(0, Math.floor(s)); return s >= 3600 ? fmt(s) : `${pad(s / 60 | 0)}:${pad(s % 60)}`; };
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const dateLabel = (ts) => {
+  const d = new Date(ts);
+  return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+let toastTimer;
+function toast(msg, ms = 2600) {
+  const t = $("toast");
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), ms);
+}
+const settings = {
+  get audio() { const v = localStorage.getItem("audio"); return v === null ? !IS_IOS : v === "1"; },
+  set audio(v) { localStorage.setItem("audio", v ? "1" : "0"); },
+  get key() { return localStorage.getItem("apiKey") || ""; },
+  set key(v) { v ? localStorage.setItem("apiKey", v) : localStorage.removeItem("apiKey"); },
+};
+
+// ------------------------------------------------------------ 저장소 (IndexedDB)
+const dbp = new Promise((ok, fail) => {
+  const r = indexedDB.open("meeting-recorder", 1);
+  r.onupgradeneeded = () => {
+    r.result.createObjectStore("meetings", { keyPath: "id" });
+    r.result.createObjectStore("chunks", { keyPath: ["mid", "i"] });
+  };
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => fail(r.error);
+});
+async function tx(store, mode, fn) {
+  const db = await dbp;
+  return new Promise((ok, fail) => {
+    const t = db.transaction(store, mode);
+    const res = fn(t.objectStore(store));
+    t.oncomplete = () => ok(res && "result" in res ? res.result : undefined);
+    t.onerror = () => fail(t.error);
+  });
+}
+const putMeeting = (m) => tx("meetings", "readwrite", (s) => s.put(m));
+const getMeeting = (id) => tx("meetings", "readonly", (s) => s.get(id));
+const allMeetings = () => tx("meetings", "readonly", (s) => s.getAll());
+const putChunk = (mid, i, blob) => tx("chunks", "readwrite", (s) => s.put({ mid, i, blob }));
+const range = (id) => IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]);
+const getChunks = (id) => tx("chunks", "readonly", (s) => s.getAll(range(id)));
+async function deleteMeeting(id) {
+  await tx("meetings", "readwrite", (s) => s.delete(id));
+  await tx("chunks", "readwrite", (s) => s.delete(range(id)));
+}
+navigator.storage?.persist?.().catch(() => {});
+
+// ------------------------------------------------------------ 화면 전환 (#list, #rec, #m-아이디)
+function show(view) {
+  for (const v of ["v-list", "v-rec", "v-detail"]) $(v).hidden = v !== view;
+  window.scrollTo(0, 0);
+}
+async function route() {
+  const h = location.hash;
+  if (h === "#rec" && rec.on) return show("v-rec");
+  if (h.startsWith("#m-")) {
+    const m = await getMeeting(h.slice(3));
+    if (m) return openDetail(m);
+  }
+  stopPlayer();
+  show("v-list");
+  renderList();
+}
+window.addEventListener("hashchange", route);
+
+// ------------------------------------------------------------ 회의 목록
+async function renderList() {
+  const items = (await allMeetings()).sort((a, b) => b.started - a.started);
+  $("empty").hidden = items.length > 0;
+  $("list").innerHTML = items.map((m) => `
+    <li><button data-id="${esc(m.id)}">
+      <b>${esc(m.title)}</b>
+      <small>${dateLabel(m.started)} · ${fmtShort(m.duration || 0)} · ${m.segments.length}문장${m.summary ? " · 요약 있음" : ""}</small>
+      <span>${esc(m.segments[0]?.text || "받아쓴 내용 없음")}</span>
+    </button></li>`).join("");
+}
+$("list").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-id]");
+  if (b) location.hash = "m-" + b.dataset.id;
+});
+
+if (!SR) {
+  $("support-note").textContent = "이 브라우저는 음성 인식을 지원하지 않아요. 안드로이드는 Chrome, 아이폰은 Safari로 열어주세요.";
+} else if (!window.isSecureContext) {
+  $("support-note").textContent = "https:// 주소로 열어야 마이크를 쓸 수 있어요.";
+}
+
+// ------------------------------------------------------------ 녹음 + 받아쓰기
+const rec = {
+  on: false, meeting: null, t0: 0, timer: null, recognizer: null, phraseStart: null,
+  media: null, stream: null, chunkIndex: 0, wake: null, lastResult: 0, saveTimer: null,
+};
+const elapsed = () => (Date.now() - rec.t0) / 1000;
+
+$("b-start").addEventListener("click", startRecording);
+$("b-stop").addEventListener("click", stopRecording);
+
+function startRecording() {
+  if (!SR) return toast("이 브라우저는 음성 인식을 지원하지 않아요.");
+  const id = Date.now().toString(36);
+  rec.meeting = {
+    id, title: `${dateLabel(Date.now())} 회의`, started: Date.now(), duration: 0,
+    segments: [], summary: "", hasAudio: false, audioOffset: 0, mime: "",
+  };
+  rec.on = true; rec.t0 = Date.now(); rec.phraseStart = null; rec.chunkIndex = 0; rec.lastResult = Date.now();
+  $("live").innerHTML = ""; $("interim").textContent = ""; $("rec-time").textContent = "00:00:00";
+  setState("듣는 중");
+
+  // 음성 인식은 클릭 직후 바로 시작해야 아이폰에서도 허용돼요
+  startRecognizer();
+  if (settings.audio) startMedia();
+  keepAwake();
+  putMeeting(rec.meeting);
+  rec.timer = setInterval(tick, 500);
+  location.hash = "rec";
+  show("v-rec");
+}
+
+function startRecognizer() {
+  const r = new SR();
+  r.lang = "ko-KR";
+  r.interimResults = true;
+  // 안드로이드는 continuous 모드에서 같은 문장이 반복되는 문제가 있어서 문장마다 다시 시작해요
+  r.continuous = !IS_ANDROID;
+  r.onresult = (e) => {
+    rec.lastResult = Date.now();
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const res = e.results[i];
+      if (rec.phraseStart === null) rec.phraseStart = Math.max(0, elapsed() - 1.5);
+      if (res.isFinal) {
+        const text = res[0].transcript.trim();
+        if (text) addSegment(rec.phraseStart, text);
+        rec.phraseStart = null;
+      } else {
+        interim += res[0].transcript;
+      }
+    }
+    $("interim").textContent = interim;
+    if (interim) setState("듣는 중");
+  };
+  r.onerror = (e) => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      stopRecording({ discard: true });
+      toast("마이크 사용이 허용되지 않았어요. 브라우저 설정에서 마이크를 허용해 주세요.", 5000);
+    } else if (e.error === "audio-capture") {
+      setState("마이크를 쓸 수 없어요");
+    } else if (e.error === "network") {
+      setState("인터넷 연결 확인 필요");
+    }
+  };
+  r.onend = () => {
+    // 브라우저가 조용하면 알아서 멈추기 때문에, 녹음 중이면 계속 다시 켜요
+    if (!rec.on) return;
+    setTimeout(() => { if (rec.on) try { r.start(); } catch {} }, 200);
+  };
+  rec.recognizer = r;
+  try { r.start(); } catch (err) { toast("음성 인식을 시작하지 못했어요: " + err.message); }
+}
+
+async function startMedia() {
+  try {
+    rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    if (!rec.on) return rec.stream.getTracks().forEach((t) => t.stop());
+    const mime = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
+    const m = new MediaRecorder(rec.stream, mime ? { mimeType: mime } : undefined);
+    const meeting = rec.meeting;
+    m.onstart = () => { meeting.audioOffset = elapsed(); meeting.hasAudio = true; meeting.mime = m.mimeType; putMeeting(meeting); };
+    m.ondataavailable = (e) => { if (e.data.size) putChunk(meeting.id, rec.chunkIndex++, e.data); };
+    m.start(5000); // 5초마다 저장 → 앱이 갑자기 꺼져도 대부분 남아요
+    rec.media = m;
+  } catch (err) {
+    if (rec.on) toast("원본 녹음은 못 하고 받아쓰기만 해요. (" + (err.message || err.name) + ")", 4000);
+  }
+}
+
+function addSegment(start, text) {
+  if (!rec.on || !rec.meeting) return;
+  const seg = { start: Math.round(start * 10) / 10, text };
+  rec.meeting.segments.push(seg);
+  const li = document.createElement("li");
+  li.innerHTML = `<time>${fmtShort(seg.start)}</time><span></span>`;
+  li.lastChild.textContent = text;
+  $("live").append(li);
+  li.scrollIntoView({ block: "end", behavior: "smooth" });
+  clearTimeout(rec.saveTimer);
+  rec.saveTimer = setTimeout(() => putMeeting(rec.meeting), 800);
+}
+
+function tick() {
+  $("rec-time").textContent = fmt(elapsed());
+  if (Date.now() - rec.lastResult > 30000) setState("조용함 (계속 듣는 중)");
+}
+function setState(t) { $("rec-state").textContent = t; }
+
+async function keepAwake() {
+  try { rec.wake = await navigator.wakeLock?.request("screen"); } catch {}
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && rec.on) {
+    keepAwake();
+    try { rec.recognizer.start(); } catch {}
+  }
+});
+
+async function stopRecording({ discard = false } = {}) {
+  if (!rec.on) return;
+  if (discard) {
+    // 마이크를 못 쓴 경우: 빈 회의를 남기지 않아요
+    rec.on = false;
+    clearInterval(rec.timer);
+    clearTimeout(rec.saveTimer);
+    try { rec.recognizer?.abort(); } catch {}
+    try { rec.media?.stop(); } catch {}
+    rec.stream?.getTracks().forEach((t) => t.stop());
+    rec.media = rec.stream = null;
+    rec.wake?.release?.().catch(() => {});
+    const id = rec.meeting.id;
+    rec.meeting = null;
+    await deleteMeeting(id);
+    history.replaceState(null, "", "#list");
+    return route();
+  }
+  rec.on = false;
+  clearInterval(rec.timer);
+  clearTimeout(rec.saveTimer);
+  try { rec.recognizer?.abort(); } catch {} // 늦게 오는 결과 대신 아래에서 듣던 말을 직접 저장
+  // 마지막으로 듣던 말이 있으면 살려요
+  const last = $("interim").textContent.trim();
+  if (last) rec.meeting.segments.push({ start: rec.phraseStart ?? elapsed(), text: last });
+  if (rec.media && rec.media.state !== "inactive") {
+    await new Promise((ok) => { rec.media.addEventListener("stop", ok, { once: true }); rec.media.stop(); });
+    await new Promise((ok) => setTimeout(ok, 300)); // 마지막 조각 저장 대기
+  }
+  rec.stream?.getTracks().forEach((t) => t.stop());
+  rec.media = rec.stream = null;
+  rec.wake?.release?.().catch(() => {});
+  rec.meeting.duration = elapsed();
+  await putMeeting(rec.meeting);
+  const id = rec.meeting.id;
+  rec.meeting = null;
+  history.replaceState(null, "", "#m-" + id);
+  route();
+}
+window.addEventListener("beforeunload", (e) => { if (rec.on) { putMeeting(rec.meeting); e.preventDefault(); } });
+
+// ------------------------------------------------------------ 회의 상세
+let cur = null;
+let audioUrl = null;
+
+async function openDetail(m) {
+  cur = m;
+  show("v-detail");
+  $("d-title").value = m.title;
+  $("d-meta").textContent = `${dateLabel(m.started)} · ${fmtShort(m.duration || 0)} · ${m.segments.length}문장`;
+  $("lines").innerHTML = m.segments.map((s, i) =>
+    `<li data-i="${i}"><time>${fmtShort(s.start)}</time><span>${esc(s.text)}</span></li>`).join("");
+  $("tr-hint").textContent = !m.segments.length ? "받아쓴 내용이 없어요."
+    : m.hasAudio ? "문장을 누르면 그 부분부터 들려줘요." : "이 회의는 원본 녹음 없이 받아쓰기만 했어요.";
+  renderSummary();
+  selectTab("tr");
+  $("paste-box").hidden = true;
+  resetDelete();
+  await loadAudio(m);
+}
+
+$("b-back").addEventListener("click", () => { location.hash = "list"; });
+$("d-title").addEventListener("change", async () => {
+  if (!cur) return;
+  cur.title = $("d-title").value.trim() || cur.title;
+  $("d-title").value = cur.title;
+  await putMeeting(cur);
+});
+$("d-title").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
+
+function selectTab(t) {
+  $("t-tr").classList.toggle("on", t === "tr");
+  $("t-sum").classList.toggle("on", t === "sum");
+  $("p-tr").hidden = t !== "tr";
+  $("p-sum").hidden = t !== "sum";
+}
+$("t-tr").addEventListener("click", () => selectTab("tr"));
+$("t-sum").addEventListener("click", () => selectTab("sum"));
+
+const transcriptText = (m) => m.segments.map((s) => `[${fmt(s.start)}] ${s.text}`).join("\n");
+
+$("b-copy-tr").addEventListener("click", () => copy(transcriptText(cur), "받아쓰기를 복사했어요."));
+
+let delArmed = false, delTimer;
+function resetDelete() { delArmed = false; $("b-del").textContent = "회의 삭제"; }
+$("b-del").addEventListener("click", async () => {
+  if (!delArmed) {
+    delArmed = true;
+    $("b-del").textContent = "한 번 더 누르면 삭제돼요";
+    clearTimeout(delTimer); delTimer = setTimeout(resetDelete, 4000);
+    return;
+  }
+  await deleteMeeting(cur.id);
+  toast("회의를 삭제했어요.");
+  location.hash = "list";
+});
+
+async function copy(text, msg) {
+  try { await navigator.clipboard.writeText(text); toast(msg); }
+  catch { toast("복사하지 못했어요. 브라우저가 클립보드를 막았어요."); }
+}
+
+// ------------------------------------------------------------ 재생
+const audio = $("audio");
+
+async function loadAudio(m) {
+  stopPlayer();
+  $("player").hidden = true;
+  if (!m.hasAudio) return;
+  const chunks = (await getChunks(m.id)).sort((a, b) => a.i - b.i).map((c) => c.blob);
+  if (!chunks.length) return;
+  audioUrl = URL.createObjectURL(new Blob(chunks, { type: m.mime || chunks[0].type }));
+  audio.src = audioUrl;
+  $("player").hidden = false;
+  // 크롬에서 녹음한 webm은 길이 정보가 없어서, 끝으로 한 번 보내서 길이를 알아내요
+  audio.addEventListener("loadedmetadata", function fix() {
+    audio.removeEventListener("loadedmetadata", fix);
+    if (audio.duration === Infinity || isNaN(audio.duration)) {
+      audio.addEventListener("durationchange", function back() {
+        if (audio.duration !== Infinity) { audio.removeEventListener("durationchange", back); audio.currentTime = 0; }
+      });
+      audio.currentTime = 1e101;
+    }
+  });
+}
+function stopPlayer() {
+  audio.pause();
+  if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; audio.removeAttribute("src"); audio.load(); }
+}
+// 회의 시간 ↔ 녹음 파일 시간 (녹음은 받아쓰기보다 살짝 늦게 시작돼요)
+const toAudio = (t) => Math.max(0, t - (cur?.audioOffset || 0));
+const toMeeting = (t) => t + (cur?.audioOffset || 0);
+
+function playFrom(t) {
+  audio.currentTime = toAudio(t);
+  audio.play().catch(() => toast("재생하지 못했어요."));
+}
+$("lines").addEventListener("click", (e) => {
+  const li = e.target.closest("li[data-i]");
+  if (!li || !cur) return;
+  if (!cur.hasAudio || $("player").hidden) return toast("이 회의는 원본 녹음이 없어요.");
+  playFrom(cur.segments[+li.dataset.i].start - 0.5);
+});
+$("b-play").addEventListener("click", () => (audio.paused ? audio.play().catch(() => {}) : audio.pause()));
+$("b-back5").addEventListener("click", () => { audio.currentTime = Math.max(0, audio.currentTime - 5); });
+$("b-fwd5").addEventListener("click", () => { audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + 5); });
+$("seek").addEventListener("input", (e) => { audio.currentTime = +e.target.value; });
+audio.addEventListener("play", () => ($("b-play").textContent = "❚❚"));
+audio.addEventListener("pause", () => ($("b-play").textContent = "▶"));
+let nowRow = -1;
+audio.addEventListener("timeupdate", () => {
+  const d = isFinite(audio.duration) ? audio.duration : 0;
+  $("seek").max = d || 1;
+  $("seek").value = audio.currentTime;
+  $("p-time").textContent = fmtShort(audio.currentTime);
+  if (!cur) return;
+  const t = toMeeting(audio.currentTime);
+  let idx = -1;
+  cur.segments.forEach((s, i) => { if (s.start <= t + 0.2) idx = i; });
+  if (idx !== nowRow) {
+    $("lines").children[nowRow]?.classList.remove("now");
+    const li = $("lines").children[idx];
+    if (li) { li.classList.add("now"); if (!audio.paused) li.scrollIntoView({ block: "center", behavior: "smooth" }); }
+    nowRow = idx;
+  }
+});
+
+// ------------------------------------------------------------ 요약
+function renderMarkdown(md) {
+  // 간단한 마크다운: ## 제목, - 목록, - [ ] 할 일, 일반 문단
+  const out = [];
+  let list = false;
+  for (const raw of md.split("\n")) {
+    const line = raw.trimEnd();
+    const h = line.match(/^#{1,3}\s+(.*)/);
+    const li = line.match(/^\s*[-*]\s+(\[[ xX]\]\s+)?(.*)/);
+    if (!li && list) { out.push("</ul>"); list = false; }
+    if (h) out.push(`<h2>${esc(h[1])}</h2>`);
+    else if (li) {
+      if (!list) { out.push("<ul>"); list = true; }
+      out.push(`<li>${li[1] ? (/x/i.test(li[1]) ? "☑ " : "☐ ") : ""}${esc(li[2]).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")}</li>`);
+    } else if (line.trim()) out.push(`<p>${esc(line).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")}</p>`);
+  }
+  if (list) out.push("</ul>");
+  return out.join("");
+}
+function renderSummary() {
+  $("sum").innerHTML = cur.summary ? renderMarkdown(cur.summary)
+    : `<p class="empty">아직 요약이 없어요.</p>`;
+}
+
+$("b-copy-prompt").addEventListener("click", () => {
+  if (!cur.segments.length) return toast("받아쓴 내용이 없어요.");
+  copy(`${SUMMARY_PROMPT}\n\n<받아쓰기>\n${transcriptText(cur)}\n</받아쓰기>`, "복사했어요. Claude 앱에 붙여넣어 주세요.");
+});
+$("b-paste-sum").addEventListener("click", () => {
+  $("paste-in").value = cur.summary || "";
+  $("paste-box").hidden = false;
+  $("paste-in").focus();
+});
+$("b-paste-cancel").addEventListener("click", () => ($("paste-box").hidden = true));
+$("b-paste-save").addEventListener("click", async () => {
+  cur.summary = $("paste-in").value.trim();
+  await putMeeting(cur);
+  $("paste-box").hidden = true;
+  renderSummary();
+  toast("요약을 저장했어요.");
+});
+
+let summarizing = false;
+$("b-api-sum").addEventListener("click", async () => {
+  if (summarizing) return;
+  if (!cur.segments.length) return toast("받아쓴 내용이 없어요.");
+  if (!settings.key) { openSettings(); return toast("먼저 Claude API 키를 넣어주세요."); }
+  const m = cur;
+  summarizing = true;
+  $("b-api-sum").textContent = "요약하는 중…";
+  $("sum").innerHTML = `<p class="empty">Claude가 정리하는 중이에요…</p>`;
+  let text = "";
+  let Anthropic;
+  try {
+    ({ default: Anthropic } = await import(SDK_URL));
+    const client = new Anthropic({ apiKey: settings.key, dangerouslyAllowBrowser: true });
+    const stream = client.beta.messages.stream({
+      model: CLAUDE_MODEL,
+      max_tokens: 16000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort: "medium" },
+      system: SUMMARY_PROMPT,
+      messages: [{ role: "user", content: `<받아쓰기>\n${transcriptText(m)}\n</받아쓰기>\n\n이 회의를 정리해줘.` }],
+    });
+    stream.on("text", (delta) => {
+      text += delta;
+      if (cur === m) $("sum").innerHTML = renderMarkdown(text);
+    });
+    const final = await stream.finalMessage();
+    if (final.stop_reason === "refusal") throw new Error("요약 요청이 거절됐어요.");
+    m.summary = final.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+    if (final.stop_reason === "max_tokens") m.summary += "\n\n(요약이 길어서 중간에 잘렸어요.)";
+    await putMeeting(m);
+    toast("요약을 저장했어요.");
+  } catch (err) {
+    let msg = err.message || String(err);
+    if (Anthropic) {
+      if (err instanceof Anthropic.AuthenticationError) msg = "API 키가 올바르지 않아요. 설정에서 다시 넣어주세요.";
+      else if (err instanceof Anthropic.PermissionDeniedError) msg = "이 API 키로는 사용할 수 없어요.";
+      else if (err instanceof Anthropic.RateLimitError) msg = "요청이 많아요. 잠시 후 다시 시도해 주세요.";
+      else if (err instanceof Anthropic.APIConnectionError) msg = "인터넷 연결을 확인해 주세요.";
+      else if (err instanceof Anthropic.APIError) msg = `API 오류 (${err.status}): ${err.message}`;
+    } else {
+      msg = "요약 도구를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.";
+    }
+    toast(msg, 5000);
+  } finally {
+    summarizing = false;
+    $("b-api-sum").textContent = "앱에서 바로 요약 (API 키 필요)";
+    if (cur === m) renderSummary();
+  }
+});
+
+// ------------------------------------------------------------ 설정
+function openSettings() {
+  $("s-audio").checked = settings.audio;
+  $("s-key").value = settings.key;
+  $("sheet").hidden = false;
+}
+$("b-settings").addEventListener("click", openSettings);
+$("b-s-close").addEventListener("click", () => ($("sheet").hidden = true));
+$("sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") $("sheet").hidden = true; });
+$("b-s-save").addEventListener("click", () => {
+  settings.audio = $("s-audio").checked;
+  settings.key = $("s-key").value.trim();
+  $("sheet").hidden = true;
+  toast("저장했어요.");
+});
+
+// ------------------------------------------------------------ 시작
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+route();
