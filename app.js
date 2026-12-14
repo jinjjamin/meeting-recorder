@@ -44,8 +44,10 @@ function toast(msg, ms = 2600) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), ms);
 }
 const settings = {
-  get audio() { const v = localStorage.getItem("audio"); return v === null ? !IS_IOS : v === "1"; },
-  set audio(v) { localStorage.setItem("audio", v ? "1" : "0"); },
+  // 다시 듣기가 가장 중요해서 모든 휴대폰에서 원본 녹음을 기본으로 켜요
+  // (예전 버전의 아이폰 기본값 '꺼짐'은 저장된 값이 아니라서 자동으로 켜짐으로 바뀌어요)
+  get audio() { return localStorage.getItem("audio2") !== "0"; },
+  set audio(v) { localStorage.setItem("audio2", v ? "1" : "0"); },
   get key() { return localStorage.getItem("apiKey") || ""; },
   set key(v) { v ? localStorage.setItem("apiKey", v) : localStorage.removeItem("apiKey"); },
 };
@@ -139,6 +141,7 @@ function startRecording() {
     segments: [], summary: "", hasAudio: false, audioOffset: 0, mime: "",
   };
   rec.on = true; rec.t0 = Date.now(); rec.phraseStart = null; rec.chunkIndex = 0; rec.lastResult = Date.now();
+  rec.srOff = false; rec.srErrors = 0; rec.mediaFailed = false;
   $("live").innerHTML = ""; $("interim").textContent = ""; $("rec-time").textContent = "00:00:00";
   setState("듣는 중");
 
@@ -162,6 +165,7 @@ function startRecognizer() {
   r.continuous = !IS_ANDROID;
   r.onresult = (e) => {
     rec.lastResult = Date.now();
+    rec.srErrors = 0;
     let interim = "";
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const res = e.results[i];
@@ -179,17 +183,27 @@ function startRecognizer() {
   };
   r.onerror = (e) => {
     if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-      stopRecording({ discard: true });
-      toast("마이크 사용이 허용되지 않았어요. 브라우저 설정에서 마이크를 허용해 주세요.", 5000);
+      // 받아쓰기가 안 돼도 녹음이 되면 계속 녹음해요 (다시 듣기가 우선)
+      rec.srOff = true;
+      if (rec.media) {
+        setState("받아쓰기 안 됨 · 녹음은 계속돼요");
+      } else if (!settings.audio || rec.mediaFailed) {
+        stopRecording({ discard: true });
+        toast("마이크 사용이 허용되지 않았어요. 설정 앱 → Safari(또는 Chrome) → 마이크를 허용해 주세요.", 6000);
+      }
     } else if (e.error === "audio-capture") {
-      setState("마이크를 쓸 수 없어요");
+      // 녹음과 마이크를 다투는 경우: 몇 번 실패하면 받아쓰기를 쉬고 녹음만 해요
+      if (++rec.srErrors >= 3 && rec.media) {
+        rec.srOff = true;
+        setState("받아쓰기 안 됨 · 녹음은 계속돼요");
+      } else setState("마이크를 쓸 수 없어요");
     } else if (e.error === "network") {
       setState("인터넷 연결 확인 필요");
     }
   };
   r.onend = () => {
     // 브라우저가 조용하면 알아서 멈추기 때문에, 녹음 중이면 계속 다시 켜요
-    if (!rec.on) return;
+    if (!rec.on || rec.srOff) return;
     setTimeout(() => { if (rec.on) try { r.start(); } catch {} }, 200);
   };
   rec.recognizer = r;
@@ -209,7 +223,13 @@ async function startMedia() {
     m.start(5000); // 5초마다 저장 → 앱이 갑자기 꺼져도 대부분 남아요
     rec.media = m;
   } catch (err) {
-    if (rec.on) toast("원본 녹음은 못 하고 받아쓰기만 해요. (" + (err.message || err.name) + ")", 4000);
+    rec.mediaFailed = true;
+    if (!rec.on) return;
+    if (rec.srOff) {
+      stopRecording({ discard: true });
+      return toast("마이크 사용이 허용되지 않았어요. 설정 앱 → Safari(또는 Chrome) → 마이크를 허용해 주세요.", 6000);
+    }
+    toast("다시 듣기용 녹음은 못 하고 받아쓰기만 해요. (" + (err.message || err.name) + ")", 4000);
   }
 }
 
@@ -305,7 +325,7 @@ async function keepAwake() {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && rec.on) {
     keepAwake();
-    try { rec.recognizer.start(); } catch {}
+    if (!rec.srOff) try { rec.recognizer.start(); } catch {}
   }
 });
 
@@ -363,8 +383,9 @@ async function openDetail(m) {
   $("d-meta").textContent = `${dateLabel(m.started)} · ${fmtShort(m.duration || 0)} · ${m.segments.length}문장`;
   $("lines").innerHTML = m.segments.map((s, i) =>
     `<li data-i="${i}"><time>${fmtShort(s.start)}</time><span>${esc(s.text)}</span></li>`).join("");
-  $("tr-hint").textContent = !m.segments.length ? "받아쓴 내용이 없어요."
-    : m.hasAudio ? "문장을 누르면 그 부분부터 들려줘요." : "이 회의는 원본 녹음 없이 받아쓰기만 했어요.";
+  $("tr-hint").textContent = !m.segments.length
+    ? (m.hasAudio ? "글자로 받아쓴 내용은 없지만, 아래 ▶ 버튼으로 녹음을 들을 수 있어요." : "받아쓴 내용이 없어요.")
+    : m.hasAudio ? "문장을 누르면 그 부분부터 들려줘요." : "이 회의는 소리가 저장되지 않아서 다시 들을 수 없어요. (글자로 받아쓴 내용만 있어요)";
   renderSummary();
   selectTab("tr");
   $("paste-box").hidden = true;
