@@ -54,8 +54,7 @@
       <span class="dot"></span>
       <span id="rec-time" class="time">00:00:00</span>
       <span id="rec-state" class="state">듣는 중</span>
-    </header>
-    <div class="meter-box">
+    </header>    <div class="meter-box">
       <canvas id="meter" aria-label="소리 크기 그래프"></canvas>
       <p id="mic-state" class="mic-state"></p>
       <p id="meter-note" class="note center" hidden>소리 그래프는 설정에서 '다시 듣기용 녹음 저장하기'를 켜야 보여요.</p>
@@ -76,7 +75,10 @@
     <button id="b-back" class="icon" aria-label="뒤로">
       <svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg>
     </button>
-    <input id="d-title" class="title-in" aria-label="회의 제목">
+    <input id="d-title" class="title-in" aria-label="회의 제목" enterkeyhint="done">
+    <label for="d-title" class="icon" aria-label="제목 고치기">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3 17.2V21h3.8L17.8 10l-3.8-3.8L3 17.2Zm17.7-10.1a1 1 0 0 0 0-1.4l-2.4-2.4a1 1 0 0 0-1.4 0l-1.9 1.9 3.8 3.8 1.9-1.9Z"/></svg>
+    </label>
   </header>
   <p id="d-meta" class="note pad"></p>
   <div class="tabs" role="tablist">
@@ -130,6 +132,16 @@
     <button id="b-log" class="ghost">문제 기록 복사</button>
     <p class="note">녹음이 잘 안 될 때 눌러서 복사한 뒤 개발자에게 보내주세요. 마이크·받아쓰기 상태만 적혀 있고, 회의 내용은 들어있지 않아요.</p>
   </div>
+</div>
+
+<!-- 녹음 끝난 뒤 제목 적기 -->
+<div id="title-sheet" class="sheet title-sheet" hidden>
+  <form id="title-form" class="sheet-in">
+    <h2>회의 제목</h2>
+    <p class="note">나중에 목록에서 찾기 쉽게 제목을 적어주세요.</p>
+    <input id="title-in" enterkeyhint="done" autocomplete="off" placeholder="예: 중요한 미팅" aria-label="회의 제목">
+    <div class="row"><button type="submit" class="primary">저장</button><button type="button" id="b-title-skip" class="ghost">건너뛰기</button></div>
+  </form>
 </div>
 
 <div id="toast" class="toast" hidden></div>

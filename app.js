@@ -164,6 +164,7 @@ const elapsed = () => (Date.now() - rec.t0) / 1000;
 $("b-start").addEventListener("click", startRecording);
 $("b-stop").addEventListener("click", () => stopRecording());
 
+
 // 취소: 실수로 누르지 않게 두 번 눌러야 해요. 취소하면 아무것도 저장하지 않아요.
 let cancelArmed = false, cancelTimer;
 function resetCancel() { cancelArmed = false; $("b-cancel").textContent = "취소"; $("b-cancel").classList.remove("armed"); }
@@ -518,8 +519,29 @@ async function stopRecording({ discard = false } = {}) {
   const id = rec.meeting.id;
   rec.meeting = null;
   history.replaceState(null, "", "#m-" + id);
-  route();
+  await route();
+  openTitleSheet();
 }
+
+// 녹음이 끝나면 제목을 적는 창을 띄워요 (비워두거나 건너뛰면 날짜 제목 그대로)
+function openTitleSheet() {
+  $("title-in").value = "";
+  $("title-sheet").hidden = false;
+  setTimeout(() => $("title-in").focus(), 50);
+}
+$("title-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const t = $("title-in").value.trim();
+  $("title-sheet").hidden = true;
+  $("title-in").blur();
+  if (!t || !cur) return;
+  cur.title = t;
+  $("d-title").value = t;
+  await putMeeting(cur);
+  toast("제목을 저장했어요.");
+});
+$("b-title-skip").addEventListener("click", () => { $("title-sheet").hidden = true; });
+
 window.addEventListener("beforeunload", (e) => { if (rec.on) { putMeeting(rec.meeting); e.preventDefault(); } });
 
 // ------------------------------------------------------------ 회의 상세
