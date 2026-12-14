@@ -1,6 +1,7 @@
 // 오프라인에서도 앱 화면이 열리도록 기본 파일을 저장해 둡니다.
-const CACHE = "meeting-v1";
-const FILES = ["./", "index.html", "style.css", "app.js", "icon.svg", "manifest.webmanifest"];
+const CACHE = "meeting-v2";
+const FILES = ["./", "index.html", "style.css", "app.js", "icon.svg", "icon-192.png", "icon-512.png",
+  "apple-touch-icon.png", "manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)));

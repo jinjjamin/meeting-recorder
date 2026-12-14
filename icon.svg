@@ -1,1 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#14161f"/><circle cx="256" cy="256" r="150" fill="none" stroke="#ffffff33" stroke-width="22"/><circle cx="256" cy="256" r="100" fill="#e5383b"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#eaf3ff"/>
+  <g fill="#5b9dff">
+    <!-- 가운데 사람 -->
+    <circle cx="256" cy="150" r="46"/>
+    <path d="M186 268c0-48 31-76 70-76s70 28 70 76z"/>
+    <!-- 왼쪽 사람 -->
+    <circle cx="128" cy="214" r="36"/>
+    <path d="M74 318c0-40 24-64 54-64s54 24 54 64z"/>
+    <!-- 오른쪽 사람 -->
+    <circle cx="384" cy="214" r="36"/>
+    <path d="M330 318c0-40 24-64 54-64s54 24 54 64z"/>
+  </g>
+  <!-- 테이블 -->
+  <rect x="60" y="300" width="392" height="40" rx="20" fill="#2f6fe0"/>
+  <rect x="226" y="340" width="60" height="96" rx="12" fill="#2f6fe0"/>
+  <!-- 녹음 표시 -->
+  <circle cx="404" cy="404" r="62" fill="#ffffff"/>
+  <circle cx="404" cy="404" r="46" fill="#ff4b4e"/>
+  <circle cx="404" cy="404" r="18" fill="#ffffff"/>
+</svg>

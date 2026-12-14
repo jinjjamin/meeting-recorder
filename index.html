@@ -10,7 +10,8 @@
 <title>회의 녹음</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon.svg">
+<link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard.min.css">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -36,11 +37,17 @@
 
 <!-- 녹음 중 -->
 <section id="v-rec" class="view" hidden>
-  <header class="top rec-top">
-    <span class="dot"></span>
-    <span id="rec-time" class="time">00:00:00</span>
-    <span id="rec-state" class="state">듣는 중</span>
-  </header>
+  <div class="rec-top">
+    <header class="top">
+      <span class="dot"></span>
+      <span id="rec-time" class="time">00:00:00</span>
+      <span id="rec-state" class="state">듣는 중</span>
+    </header>
+    <div class="meter-box">
+      <canvas id="meter" aria-label="소리 크기 그래프"></canvas>
+      <p id="meter-note" class="note center" hidden>소리 그래프는 설정에서 '원본 녹음도 저장하기'를 켜야 보여요.</p>
+    </div>
+  </div>
   <p class="note warn">화면을 켜둔 채로 두세요. 화면이 꺼지거나 다른 앱으로 가면 받아쓰기가 멈춰요.</p>
   <ol id="live" class="lines"></ol>
   <p id="interim" class="interim"></p>

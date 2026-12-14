@@ -144,7 +144,9 @@ function startRecording() {
 
   // 음성 인식은 클릭 직후 바로 시작해야 아이폰에서도 허용돼요
   startRecognizer();
-  if (settings.audio) startMedia();
+  $("meter-note").hidden = settings.audio;
+  $("meter").hidden = !settings.audio;
+  if (settings.audio) { meter.prepare(); meter.start(); startMedia(); }
   keepAwake();
   putMeeting(rec.meeting);
   rec.timer = setInterval(tick, 500);
@@ -201,6 +203,7 @@ async function startMedia() {
     const mime = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
     const m = new MediaRecorder(rec.stream, mime ? { mimeType: mime } : undefined);
     const meeting = rec.meeting;
+    try { meter.attach(rec.stream); } catch {}
     m.onstart = () => { meeting.audioOffset = elapsed(); meeting.hasAudio = true; meeting.mime = m.mimeType; putMeeting(meeting); };
     m.ondataavailable = (e) => { if (e.data.size) putChunk(meeting.id, rec.chunkIndex++, e.data); };
     m.start(5000); // 5초마다 저장 → 앱이 갑자기 꺼져도 대부분 남아요
@@ -209,6 +212,73 @@ async function startMedia() {
     if (rec.on) toast("원본 녹음은 못 하고 받아쓰기만 해요. (" + (err.message || err.name) + ")", 4000);
   }
 }
+
+// ------------------------------------------------------------ 소리 크기 그래프
+// 원본 녹음용 마이크 소리를 받아서, 크기를 막대로 그려 오른쪽에서 왼쪽으로 흘려보내요
+const meter = {
+  ctx: null, analyser: null, data: null, raf: 0, levels: [], last: 0,
+
+  prepare() {
+    // AudioContext는 버튼을 누른 순간에 만들어야 휴대폰에서 소리를 받을 수 있어요
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try { this.ctx = new AC(); this.ctx.resume?.(); } catch { this.ctx = null; }
+  },
+  attach(stream) {
+    if (!this.ctx) return;
+    const src = this.ctx.createMediaStreamSource(stream);
+    this.analyser = this.ctx.createAnalyser();
+    this.analyser.fftSize = 1024;
+    this.data = new Float32Array(this.analyser.fftSize);
+    src.connect(this.analyser);
+  },
+  start() {
+    this.levels = [];
+    this.last = 0;
+    const loop = (now) => {
+      this.raf = requestAnimationFrame(loop);
+      if (now - this.last < 60) return; // 1초에 약 16칸
+      this.last = now;
+      this.levels.push(this.read());
+      this.draw();
+    };
+    this.raf = requestAnimationFrame(loop);
+  },
+  read() {
+    if (!this.analyser) return 0;
+    this.analyser.getFloatTimeDomainData(this.data);
+    let sum = 0;
+    for (const v of this.data) sum += v * v;
+    const db = 20 * Math.log10(Math.sqrt(sum / this.data.length) || 1e-8);
+    return Math.min(1, Math.max(0, (db + 60) / 50)); // -60dB(조용) ~ -10dB(큼)
+  },
+  draw() {
+    const c = $("meter");
+    const dpr = window.devicePixelRatio || 1;
+    const w = c.clientWidth, h = c.clientHeight;
+    if (!w) return;
+    if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    const g = c.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const step = 5, bar = 3, n = Math.floor(w / step);
+    if (this.levels.length > n) this.levels.splice(0, this.levels.length - n);
+    const mid = h / 2;
+    this.levels.forEach((lv, i) => {
+      const x = w - (this.levels.length - i) * step;
+      const bh = Math.max(2, lv * (h - 4));
+      g.fillStyle = lv > 0.15 ? "#e5383b" : "#5d6272";
+      g.beginPath();
+      g.roundRect ? g.roundRect(x, mid - bh / 2, bar, bh, 1.5) : g.rect(x, mid - bh / 2, bar, bh);
+      g.fill();
+    });
+  },
+  stop() {
+    cancelAnimationFrame(this.raf);
+    this.ctx?.close?.().catch(() => {});
+    this.ctx = this.analyser = null;
+  },
+};
 
 function addSegment(start, text) {
   if (!rec.on || !rec.meeting) return;
@@ -248,6 +318,7 @@ async function stopRecording({ discard = false } = {}) {
     clearTimeout(rec.saveTimer);
     try { rec.recognizer?.abort(); } catch {}
     try { rec.media?.stop(); } catch {}
+    meter.stop();
     rec.stream?.getTracks().forEach((t) => t.stop());
     rec.media = rec.stream = null;
     rec.wake?.release?.().catch(() => {});
@@ -260,6 +331,7 @@ async function stopRecording({ discard = false } = {}) {
   rec.on = false;
   clearInterval(rec.timer);
   clearTimeout(rec.saveTimer);
+  meter.stop();
   try { rec.recognizer?.abort(); } catch {} // 늦게 오는 결과 대신 아래에서 듣던 말을 직접 저장
   // 마지막으로 듣던 말이 있으면 살려요
   const last = $("interim").textContent.trim();
