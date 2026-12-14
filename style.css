@@ -11,6 +11,9 @@
 }
 * { box-sizing: border-box; min-width: 0; }
 html, body { height: 100%; }
+/* 버튼을 빠르게 여러 번 눌러도 화면이 확대되지 않게 (아이폰의 두 번 탭 확대 막기) */
+html, body, button, input, textarea, .sw, .lines li { touch-action: manipulation; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
   margin: 0; background: var(--bg); color: var(--ink);
   font: 16px/1.55 Pretendard, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;

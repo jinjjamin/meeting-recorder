@@ -651,6 +651,13 @@ $("b-s-save").addEventListener("click", () => {
   toast("저장했어요.");
 });
 
+// ------------------------------------------------------------ 확대 막기
+// 아이폰 Safari는 화면 설정(user-scalable=no)을 무시하고 두 손가락 확대를 허용해서 직접 막아요
+for (const ev of ["gesturestart", "gesturechange", "gestureend"]) {
+  document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+}
+// 빠른 두 번 탭 확대는 style.css의 touch-action: manipulation 이 막아요 (탭 자체는 그대로 눌려요)
+
 // ------------------------------------------------------------ 시작
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   navigator.serviceWorker.register("sw.js").catch(() => {});
