@@ -57,6 +57,7 @@
     </header>
     <div class="meter-box">
       <canvas id="meter" aria-label="소리 크기 그래프"></canvas>
+      <p id="mic-state" class="mic-state"></p>
       <p id="meter-note" class="note center" hidden>소리 그래프는 설정에서 '다시 듣기용 녹음 저장하기'를 켜야 보여요.</p>
     </div>
   </div>
@@ -126,6 +127,8 @@
     <input id="s-key" type="password" autocomplete="off" placeholder="sk-ant-...">
     <p class="note">'앱에서 바로 요약'에만 쓰여요. 이 휴대폰 브라우저에만 저장돼요.</p>
     <div class="row"><button id="b-s-save" class="primary">저장</button><button id="b-s-close" class="ghost">닫기</button></div>
+    <button id="b-log" class="ghost">문제 기록 복사</button>
+    <p class="note">녹음이 잘 안 될 때 눌러서 복사한 뒤 개발자에게 보내주세요. 마이크·받아쓰기 상태만 적혀 있고, 회의 내용은 들어있지 않아요.</p>
   </div>
 </div>
 

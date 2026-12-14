@@ -81,6 +81,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outl
 .meter-box { margin: 0 16px 10px; padding: 10px 12px; border-radius: 16px; background: #14161f; }
 #meter { display: block; width: 100%; height: 72px; }
 .meter-box .note { color: #c4c8d4; margin: 0; }
+.mic-state { margin: 6px 0 0; color: #c4c8d4; font-size: 13px; text-align: center; }
+.mic-state:empty { display: none; }
 .lines { list-style: none; margin: 0; padding: 0 8px; }
 .lines li { display: grid; grid-template-columns: 4.6em 1fr; gap: 8px; padding: 10px 8px; border-bottom: 1px solid var(--line); border-radius: 8px; }
 .lines time { color: var(--mute); font-size: 13px; font-variant-numeric: tabular-nums; padding-top: 2px; }

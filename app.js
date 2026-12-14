@@ -144,6 +144,16 @@ if (!SR) {
   $("support-note").textContent = "https:// 주소로 열어야 마이크를 쓸 수 있어요.";
 }
 
+// ------------------------------------------------------------ 문제 기록
+// 녹음이 멈출 때 원인을 알 수 있게, 마이크·받아쓰기에서 일어난 일을 시간과 함께 적어둬요
+const debugLog = [];
+function dbg(msg) {
+  const d = new Date();
+  debugLog.push(`${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} ${msg}`);
+  if (debugLog.length > 300) debugLog.shift();
+}
+dbg(`시작 ${IS_IOS ? "iOS" : IS_ANDROID ? "Android" : "기타"} | ${UA}`);
+
 // ------------------------------------------------------------ 녹음 + 받아쓰기
 const rec = {
   on: false, meeting: null, t0: 0, timer: null, recognizer: null, phraseStart: null,
@@ -181,6 +191,10 @@ function startRecording() {
   resetCancel();
   rec.on = true; rec.t0 = Date.now(); rec.phraseStart = null; rec.chunkIndex = 0; rec.lastResult = Date.now();
   rec.srOff = false; rec.srErrors = 0; rec.mediaFailed = false;
+  rec.srRestarts = 0; rec.srLastEvent = Date.now(); rec.srHeard = false; rec.srGotText = false;
+  rec.micMuted = false; rec.micEnded = false; rec.audioBytes = 0; rec.media = null; rec.stream = null;
+  dbg(`--- 녹음 시작 (녹음 저장 ${settings.audio ? "켬" : "끔"})`);
+  $("mic-state").textContent = settings.audio ? "🎤 마이크 연결 중…" : "";
   $("live").innerHTML = ""; $("interim").textContent = ""; $("rec-time").textContent = "00:00:00";
   setState("듣는 중");
 
@@ -202,7 +216,17 @@ function startRecognizer() {
   r.interimResults = true;
   // 안드로이드는 continuous 모드에서 같은 문장이 반복되는 문제가 있어서 문장마다 다시 시작해요
   r.continuous = !IS_ANDROID;
+  const alive = (what) => { if (rec.recognizer === r) { rec.srLastEvent = Date.now(); if (what) dbg("받아쓰기 " + what); } };
+  r.onstart = () => alive("start");
+  r.onaudiostart = () => { alive("audiostart"); rec.srHeard = true; };
+  r.onspeechstart = () => alive("speechstart");
+  r.onnomatch = () => alive("nomatch");
   r.onresult = (e) => {
+    if (rec.recognizer !== r) return;
+    alive();
+    rec.srHeard = true;
+    rec.srGotText = true;
+    rec.srRestarts = 0;
     rec.lastResult = Date.now();
     rec.srErrors = 0;
     let interim = "";
@@ -221,6 +245,8 @@ function startRecognizer() {
     if (interim) setState("듣는 중");
   };
   r.onerror = (e) => {
+    if (rec.recognizer !== r) return;
+    alive("error " + e.error);
     if (e.error === "not-allowed" || e.error === "service-not-allowed") {
       // 받아쓰기가 안 돼도 녹음이 되면 계속 녹음해요 (다시 듣기가 우선)
       rec.srOff = true;
@@ -241,27 +267,59 @@ function startRecognizer() {
     }
   };
   r.onend = () => {
+    if (rec.recognizer !== r) return;
+    alive("end");
     // 브라우저가 조용하면 알아서 멈추기 때문에, 녹음 중이면 계속 다시 켜요
     if (!rec.on || rec.srOff) return;
-    setTimeout(() => { if (rec.on) try { r.start(); } catch {} }, 200);
+    setTimeout(() => {
+      if (!rec.on || rec.recognizer !== r) return;
+      try { r.start(); } catch (err) { dbg("받아쓰기 재시작 실패 " + err.message); }
+    }, 200);
   };
   rec.recognizer = r;
-  try { r.start(); } catch (err) { toast("음성 인식을 시작하지 못했어요: " + err.message); }
+  rec.srLastEvent = Date.now();
+  try { r.start(); dbg("받아쓰기 start() 호출"); }
+  catch (err) { dbg("받아쓰기 start() 실패 " + err.message); toast("음성 인식을 시작하지 못했어요: " + err.message); }
+}
+
+// 받아쓰기가 아무 신호 없이 멈춰 있으면 새로 만들어서 다시 켜요
+function restartRecognizer(reason) {
+  dbg("받아쓰기 다시 연결: " + reason);
+  const old = rec.recognizer;
+  rec.recognizer = null; // 옛것의 이벤트는 무시
+  try { old?.abort(); } catch {}
+  rec.srRestarts = (rec.srRestarts || 0) + 1;
+  startRecognizer();
 }
 
 async function startMedia() {
   try {
+    dbg("마이크 getUserMedia 요청");
     rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     if (!rec.on) return rec.stream.getTracks().forEach((t) => t.stop());
+    const track = rec.stream.getAudioTracks()[0];
+    dbg(`마이크 연결됨: ${track?.label || "?"} (${track?.readyState})`);
+    if (track) {
+      track.onmute = () => { dbg("마이크 mute (다른 앱/받아쓰기가 마이크를 가져감?)"); rec.micMuted = true; };
+      track.onunmute = () => { dbg("마이크 unmute"); rec.micMuted = false; };
+      track.onended = () => { dbg("마이크 ended"); rec.micEnded = true; };
+    }
     const mime = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
     const m = new MediaRecorder(rec.stream, mime ? { mimeType: mime } : undefined);
     const meeting = rec.meeting;
-    try { meter.attach(rec.stream); } catch {}
-    m.onstart = () => { meeting.audioOffset = elapsed(); meeting.hasAudio = true; meeting.mime = m.mimeType; putMeeting(meeting); };
-    m.ondataavailable = (e) => { if (e.data.size) putChunk(meeting.id, rec.chunkIndex++, e.data); };
+    try { meter.attach(rec.stream); } catch (err) { dbg("그래프 연결 실패 " + err.message); }
+    m.onstart = () => { dbg("녹음 시작 " + m.mimeType); meeting.audioOffset = elapsed(); meeting.hasAudio = true; meeting.mime = m.mimeType; putMeeting(meeting); };
+    m.onerror = (e) => dbg("녹음 오류 " + (e.error?.message || e.error?.name || "?"));
+    m.ondataavailable = (e) => {
+      rec.lastChunkSize = e.data.size;
+      rec.audioBytes = (rec.audioBytes || 0) + e.data.size;
+      if (e.data.size) putChunk(meeting.id, rec.chunkIndex++, e.data);
+      else dbg("녹음 조각 0바이트");
+    };
     m.start(5000); // 5초마다 저장 → 앱이 갑자기 꺼져도 대부분 남아요
     rec.media = m;
   } catch (err) {
+    dbg("마이크 실패 " + (err.name || "") + " " + (err.message || ""));
     rec.mediaFailed = true;
     if (!rec.on) return;
     if (rec.srOff) {
@@ -282,6 +340,13 @@ const meter = {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     try { this.ctx = new AC(); this.ctx.resume?.(); } catch { this.ctx = null; }
+    if (this.ctx) {
+      // 아이폰은 마이크가 켜지거나 전화가 오면 소리 처리를 멈춰버려서, 멈추면 다시 켜요
+      this.ctx.onstatechange = () => {
+        dbg("그래프 상태 " + this.ctx?.state);
+        if (rec.on && this.ctx && this.ctx.state !== "running" && this.ctx.state !== "closed") this.ctx.resume().catch(() => {});
+      };
+    }
   },
   attach(stream) {
     if (!this.ctx) return;
@@ -290,6 +355,13 @@ const meter = {
     this.analyser.fftSize = 1024;
     this.data = new Float32Array(this.analyser.fftSize);
     src.connect(this.analyser);
+    this.ctx.resume?.().catch(() => {});
+    dbg(`그래프 연결 (${this.ctx.state}, ${this.ctx.sampleRate}Hz)`);
+  },
+  // 최근 몇 초 동안 가장 큰 소리 (0~1)
+  recentMax(sec) {
+    const n = Math.round(sec * 16);
+    return this.levels.slice(-n).reduce((a, b) => Math.max(a, b), 0);
   },
   start() {
     this.levels = [];
@@ -353,8 +425,42 @@ function addSegment(start, text) {
 }
 
 function tick() {
+  const now = Date.now();
   $("rec-time").textContent = fmt(elapsed());
-  if (Date.now() - rec.lastResult > 30000) setState("조용함 (계속 듣는 중)");
+
+  // 마이크(다시 듣기용 녹음) 상태 표시
+  if (settings.audio) {
+    let t;
+    if (rec.mediaFailed) t = "🎤 녹음 안 됨";
+    else if (!rec.media) t = "🎤 마이크 연결 중…";
+    else if (rec.micEnded) t = "🎤 마이크가 끊겼어요";
+    else if (rec.micMuted) t = "🎤 다른 곳에서 마이크를 쓰는 중";
+    else if (meter.analyser && meter.recentMax(4) > 0.05) t = "🎤 소리 들어오는 중";
+    else if (meter.analyser && elapsed() > 6) t = "🎤 소리가 거의 안 들려요";
+    else t = "🎤 녹음 중";
+    if (rec.audioBytes) t += ` · ${Math.round(rec.audioBytes / 1024)}KB 저장됨`;
+    $("mic-state").textContent = t;
+  }
+
+  // 받아쓰기 지킴이: 말소리는 들리는데 받아쓰기가 한참 아무 신호가 없으면 다시 연결해요
+  if (!rec.srOff) {
+    const quiet = now - (rec.srLastEvent || now);
+    const speaking = meter.analyser ? meter.recentMax(3) > 0.2 : true;
+    if (quiet > 12000 && speaking) {
+      if ((rec.srRestarts || 0) >= 3 && rec.media) {
+        rec.srOff = true;
+        dbg("받아쓰기 계속 응답 없음 → 녹음만 계속");
+        try { rec.recognizer?.abort(); } catch {}
+        setState("받아쓰기 안 됨 · 녹음은 계속돼요");
+        toast("이 휴대폰에서는 받아쓰기가 녹음과 같이 안 돼요. 녹음은 계속되고 있어요.", 5000);
+      } else {
+        restartRecognizer(`${Math.round(quiet / 1000)}초 동안 응답 없음`);
+        setState("받아쓰기 다시 연결 중…");
+      }
+      return;
+    }
+  }
+  if (!rec.srOff && now - rec.lastResult > 30000) setState("조용함 (계속 듣는 중)");
 }
 function setState(t) { $("rec-state").textContent = t; }
 
@@ -406,6 +512,8 @@ async function stopRecording({ discard = false } = {}) {
   rec.media = rec.stream = null;
   rec.wake?.release?.().catch(() => {});
   rec.meeting.duration = elapsed();
+  dbg(`--- 녹음 끝 (${rec.meeting.segments.length}문장, ${Math.round((rec.audioBytes || 0) / 1024)}KB)`);
+  rec.meeting.log = debugLog.slice(-150);
   await putMeeting(rec.meeting);
   const id = rec.meeting.id;
   rec.meeting = null;
@@ -642,6 +750,12 @@ function openSettings() {
   $("sheet").hidden = false;
 }
 $("b-settings").addEventListener("click", openSettings);
+$("b-log").addEventListener("click", async () => {
+  // 지금 기록 + (앱을 다시 열었을 수도 있으니) 마지막 회의에 저장해 둔 기록
+  const last = (await allMeetings()).sort((a, b) => b.started - a.started)[0];
+  const text = ["[지금 기록]", ...debugLog, "", "[마지막 회의 기록]", ...(last?.log || ["없음"])].join("\n");
+  copy(text, "문제 기록을 복사했어요. 채팅에 붙여넣어 보내주세요.");
+});
 $("b-s-close").addEventListener("click", () => ($("sheet").hidden = true));
 $("sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") $("sheet").hidden = true; });
 $("b-s-save").addEventListener("click", () => {
