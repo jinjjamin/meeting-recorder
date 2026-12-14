@@ -705,9 +705,24 @@ function renderSummary() {
     : `<p class="empty">아직 요약이 없어요.</p>`;
 }
 
+const summaryRequest = (m) => `${SUMMARY_PROMPT}\n\n회의 제목: ${m.title}\n\n<받아쓰기>\n${transcriptText(m)}\n</받아쓰기>`;
+
 $("b-copy-prompt").addEventListener("click", () => {
   if (!cur.segments.length) return toast("받아쓴 내용이 없어요.");
-  copy(`${SUMMARY_PROMPT}\n\n<받아쓰기>\n${transcriptText(cur)}\n</받아쓰기>`, "복사했어요. Claude 앱에 붙여넣어 주세요.");
+  copy(summaryRequest(cur), "복사했어요. Claude 앱에 붙여넣어 주세요.");
+});
+
+// 휴대폰 공유 창으로 Claude 앱에 바로 보내요 (공유가 안 되는 브라우저는 복사로 대신)
+$("b-share-claude").addEventListener("click", async () => {
+  if (!cur.segments.length) return toast("받아쓴 내용이 없어요.");
+  const text = summaryRequest(cur);
+  if (!navigator.share) return copy(text, "이 브라우저는 공유가 안 돼서 복사했어요. Claude 앱에 붙여넣어 주세요.");
+  try {
+    await navigator.share({ title: `${cur.title} 요약 요청`, text });
+  } catch (err) {
+    if (err.name === "AbortError") return; // 공유 창을 그냥 닫은 경우
+    copy(text, "공유가 안 돼서 복사했어요. Claude 앱에 붙여넣어 주세요.");
+  }
 });
 $("b-paste-sum").addEventListener("click", () => {
   $("paste-in").value = cur.summary || "";
