@@ -1,6 +1,6 @@
 {
-  "name": "회의 녹음",
-  "short_name": "회의 녹음",
+  "name": "귀쫑끗 - 회의 녹음",
+  "short_name": "귀쫑끗",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

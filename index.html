@@ -6,8 +6,8 @@
 <meta name="theme-color" content="#14161f">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="회의 녹음">
-<title>회의 녹음</title>
+<meta name="apple-mobile-web-app-title" content="귀쫑끗">
+<title>귀쫑끗</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
@@ -20,7 +20,7 @@
 <!-- 회의 목록 -->
 <section id="v-list" class="view">
   <header class="top">
-    <h1>회의 녹음</h1>
+    <h1>귀쫑끗</h1>
     <button id="b-settings" class="icon" aria-label="설정">
       <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true">
         <g>
@@ -64,6 +64,7 @@
   <ol id="live" class="lines"></ol>
   <p id="interim" class="interim"></p>
   <div class="dock">
+    <button id="b-cancel" class="cancel-btn">취소</button>
     <button id="b-stop" class="stop-btn">■ 녹음 끝내기</button>
   </div>
 </section>

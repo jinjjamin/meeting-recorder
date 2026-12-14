@@ -1,4 +1,4 @@
-// 회의 녹음 웹 앱
+// 귀쫑끗: 회의 녹음 웹 앱
 // - 휴대폰 브라우저의 음성 인식으로 실시간 받아쓰기
 // - (선택) 원본 녹음 저장 → 문장을 누르면 그 부분부터 재생
 // - 요약: Claude 앱에 붙여넣을 내용 복사, 또는 API 키로 바로 요약
@@ -105,17 +105,38 @@ window.addEventListener("hashchange", route);
 async function renderList() {
   const items = (await allMeetings()).sort((a, b) => b.started - a.started);
   $("empty").hidden = items.length > 0;
+  // 각 줄은 옆으로 밀 수 있는 칸: 왼쪽으로 밀면 오른쪽에 숨어 있던 삭제 버튼이 나와요
   $("list").innerHTML = items.map((m) => `
-    <li><button data-id="${esc(m.id)}">
-      <b>${esc(m.title)}</b>
-      <small>${dateLabel(m.started)} · ${fmtShort(m.duration || 0)} · ${m.segments.length}문장${m.summary ? " · 요약 있음" : ""}</small>
-      <span>${esc(m.segments[0]?.text || "받아쓴 내용 없음")}</span>
-    </button></li>`).join("");
+    <li><div class="sw">
+      <button class="card" data-id="${esc(m.id)}">
+        <b>${esc(m.title)}</b>
+        <small>${dateLabel(m.started)} · ${fmtShort(m.duration || 0)} · ${m.segments.length}문장${m.hasAudio ? " · 🔊" : ""}${m.summary ? " · 요약 있음" : ""}</small>
+        <span>${esc(m.segments[0]?.text || (m.hasAudio ? "녹음만 있음" : "받아쓴 내용 없음"))}</span>
+      </button>
+      <button class="del" data-del="${esc(m.id)}" tabindex="-1">삭제</button>
+    </div></li>`).join("");
 }
-$("list").addEventListener("click", (e) => {
+$("list").addEventListener("click", async (e) => {
+  const del = e.target.closest("button[data-del]");
+  if (del) {
+    const li = del.closest("li");
+    li.classList.add("gone");
+    await deleteMeeting(del.dataset.del);
+    toast("회의를 삭제했어요.");
+    setTimeout(renderList, 200);
+    return;
+  }
   const b = e.target.closest("button[data-id]");
-  if (b) location.hash = "m-" + b.dataset.id;
+  if (!b) return;
+  const sw = b.parentElement;
+  if (sw.scrollLeft > 4) { sw.scrollTo({ left: 0, behavior: "smooth" }); return; } // 열려 있으면 먼저 닫기
+  location.hash = "m-" + b.dataset.id;
 });
+// 한 줄을 밀면 다른 줄에 열려 있던 삭제 버튼은 닫아요
+$("list").addEventListener("scroll", (e) => {
+  if (!e.target.classList?.contains("sw") || e.target.scrollLeft < 4) return;
+  for (const sw of $("list").querySelectorAll(".sw")) if (sw !== e.target && sw.scrollLeft) sw.scrollTo({ left: 0, behavior: "smooth" });
+}, true);
 
 if (!SR) {
   $("support-note").textContent = "이 브라우저는 음성 인식을 지원하지 않아요. 안드로이드는 Chrome, 아이폰은 Safari로 열어주세요.";
@@ -131,7 +152,24 @@ const rec = {
 const elapsed = () => (Date.now() - rec.t0) / 1000;
 
 $("b-start").addEventListener("click", startRecording);
-$("b-stop").addEventListener("click", stopRecording);
+$("b-stop").addEventListener("click", () => stopRecording());
+
+// 취소: 실수로 누르지 않게 두 번 눌러야 해요. 취소하면 아무것도 저장하지 않아요.
+let cancelArmed = false, cancelTimer;
+function resetCancel() { cancelArmed = false; $("b-cancel").textContent = "취소"; $("b-cancel").classList.remove("armed"); }
+$("b-cancel").addEventListener("click", async () => {
+  if (!cancelArmed) {
+    cancelArmed = true;
+    $("b-cancel").textContent = "한 번 더";
+    $("b-cancel").classList.add("armed");
+    toast("한 번 더 누르면 이번 녹음을 저장하지 않고 취소해요.");
+    clearTimeout(cancelTimer); cancelTimer = setTimeout(resetCancel, 3000);
+    return;
+  }
+  resetCancel();
+  await stopRecording({ discard: true });
+  toast("녹음을 취소했어요. 저장되지 않았어요.");
+});
 
 function startRecording() {
   if (!SR) return toast("이 브라우저는 음성 인식을 지원하지 않아요.");
@@ -140,6 +178,7 @@ function startRecording() {
     id, title: `${dateLabel(Date.now())} 회의`, started: Date.now(), duration: 0,
     segments: [], summary: "", hasAudio: false, audioOffset: 0, mime: "",
   };
+  resetCancel();
   rec.on = true; rec.t0 = Date.now(); rec.phraseStart = null; rec.chunkIndex = 0; rec.lastResult = Date.now();
   rec.srOff = false; rec.srErrors = 0; rec.mediaFailed = false;
   $("live").innerHTML = ""; $("interim").textContent = ""; $("rec-time").textContent = "00:00:00";
@@ -337,7 +376,10 @@ async function stopRecording({ discard = false } = {}) {
     clearInterval(rec.timer);
     clearTimeout(rec.saveTimer);
     try { rec.recognizer?.abort(); } catch {}
-    try { rec.media?.stop(); } catch {}
+    if (rec.media) {
+      rec.media.ondataavailable = null; // 지운 뒤에 마지막 조각이 저장되지 않게
+      try { rec.media.stop(); } catch {}
+    }
     meter.stop();
     rec.stream?.getTracks().forEach((t) => t.stop());
     rec.media = rec.stream = null;

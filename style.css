@@ -51,9 +51,19 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outl
 .sub { margin: 0; padding: 0 16px 8px; font-size: 15px; color: var(--mute); font-weight: 600; }
 
 .list { list-style: none; margin: 0; padding: 0 16px; display: grid; gap: 10px; }
-.list button {
-  width: 100%; text-align: start; padding: 14px 16px; border-radius: 14px; background: var(--card);
+.list li { transition: opacity .2s, transform .2s; }
+.list li.gone { opacity: 0; transform: translateX(-30%); }
+.sw {
+  display: flex; overflow-x: auto; scroll-snap-type: x mandatory; border-radius: 14px;
+  scrollbar-width: none; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch;
+}
+.sw::-webkit-scrollbar { display: none; }
+.list .card {
+  flex: 0 0 100%; scroll-snap-align: start; text-align: start; padding: 14px 16px; background: var(--card);
   display: grid; gap: 2px;
+}
+.list .del {
+  flex: 0 0 92px; scroll-snap-align: end; background: var(--red); color: #fff; font-weight: 800; font-size: 16px;
 }
 .list b { font-size: 16px; }
 .list small { color: var(--mute); font-size: 13px; }
@@ -77,9 +87,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outl
 .interim { color: var(--mute); padding: 8px 16px 8px calc(16px + 5.1em); margin: 0; min-height: 2em; }
 .dock {
   position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
-  background: linear-gradient(transparent, var(--bg) 30%); display: flex; justify-content: center;
+  background: linear-gradient(transparent, var(--bg) 30%); display: flex; justify-content: center; gap: 10px;
 }
-.stop-btn { width: 100%; max-width: 480px; height: 56px; border-radius: 28px; background: var(--red); color: #fff; font-weight: 800; font-size: 18px; }
+.cancel-btn { flex: none; min-width: 96px; height: 56px; padding: 0 18px; border-radius: 28px; background: var(--card); font-weight: 700; font-size: 16px; }
+.cancel-btn.armed { background: var(--ink); color: var(--bg); }
+.stop-btn { flex: 1; max-width: 380px; height: 56px; border-radius: 28px; background: var(--red); color: #fff; font-weight: 800; font-size: 18px; }
 
 /* 상세 */
 .title-in { flex: 1; border: 0; background: none; font-size: 20px; font-weight: 800; padding: 6px 4px; border-radius: 8px; }
