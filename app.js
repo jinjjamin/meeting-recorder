@@ -113,10 +113,16 @@ async function renderList() {
         <small>${dateLabel(m.started)} · ${fmtShort(m.duration || 0)} · ${m.segments.length}문장${m.hasAudio ? " · 🔊" : ""}${m.summary ? " · 요약 있음" : ""}</small>
         <span>${esc(m.segments[0]?.text || (m.hasAudio ? "녹음만 있음" : "받아쓴 내용 없음"))}</span>
       </button>
+      <button class="ren" data-ren="${esc(m.id)}" tabindex="-1">제목</button>
       <button class="del" data-del="${esc(m.id)}" tabindex="-1">삭제</button>
     </div></li>`).join("");
 }
 $("list").addEventListener("click", async (e) => {
+  const ren = e.target.closest("button[data-ren]");
+  if (ren) {
+    ren.parentElement.scrollTo({ left: 0, behavior: "smooth" });
+    return openTitleSheet(ren.dataset.ren);
+  }
   const del = e.target.closest("button[data-del]");
   if (del) {
     const li = del.closest("li");
@@ -519,28 +525,32 @@ async function stopRecording({ discard = false } = {}) {
   const id = rec.meeting.id;
   rec.meeting = null;
   history.replaceState(null, "", "#m-" + id);
-  await route();
-  openTitleSheet();
+  route();
 }
 
-// 녹음이 끝나면 제목을 적는 창을 띄워요 (비워두거나 건너뛰면 날짜 제목 그대로)
-function openTitleSheet() {
-  $("title-in").value = "";
+// 목록에서 제목 바꾸기: 밀어서 나온 '제목' 버튼을 누르면 창이 떠요
+let titleTarget = null;
+async function openTitleSheet(id) {
+  titleTarget = await getMeeting(id);
+  if (!titleTarget) return;
+  $("title-in").value = titleTarget.title;
   $("title-sheet").hidden = false;
-  setTimeout(() => $("title-in").focus(), 50);
+  setTimeout(() => { $("title-in").focus(); $("title-in").select(); }, 50);
 }
 $("title-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const t = $("title-in").value.trim();
   $("title-sheet").hidden = true;
   $("title-in").blur();
-  if (!t || !cur) return;
-  cur.title = t;
-  $("d-title").value = t;
-  await putMeeting(cur);
-  toast("제목을 저장했어요.");
+  if (!t || !titleTarget) return;
+  titleTarget.title = t;
+  await putMeeting(titleTarget);
+  titleTarget = null;
+  renderList();
+  toast("제목을 바꿨어요.");
 });
-$("b-title-skip").addEventListener("click", () => { $("title-sheet").hidden = true; });
+$("b-title-skip").addEventListener("click", () => { $("title-sheet").hidden = true; titleTarget = null; });
+$("title-sheet").addEventListener("click", (e) => { if (e.target.id === "title-sheet") $("title-sheet").hidden = true; });
 
 window.addEventListener("beforeunload", (e) => { if (rec.on) { putMeeting(rec.meeting); e.preventDefault(); } });
 

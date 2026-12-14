@@ -65,8 +65,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outl
   flex: 0 0 100%; scroll-snap-align: start; text-align: start; padding: 14px 16px; background: var(--card);
   display: grid; gap: 2px;
 }
+.list .ren {
+  flex: 0 0 80px; background: var(--blue); color: #fff; font-weight: 800; font-size: 16px;
+}
 .list .del {
-  flex: 0 0 92px; scroll-snap-align: end; background: var(--red); color: #fff; font-weight: 800; font-size: 16px;
+  flex: 0 0 80px; scroll-snap-align: end; background: var(--red); color: #fff; font-weight: 800; font-size: 16px;
 }
 .list b { font-size: 16px; }
 .list small { color: var(--mute); font-size: 13px; }
