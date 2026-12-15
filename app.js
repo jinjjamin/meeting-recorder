@@ -299,11 +299,34 @@ function restartRecognizer(reason) {
   startRecognizer();
 }
 
+// 아이폰 홈 화면 앱은 마이크를 완전히 놓아 버리면, 다음에 쓸 때 허락을 다시 물어봐요.
+// 그래서 아이폰에서는 한 번 받은 마이크를 앱이 열려 있는 동안 쥐고 있다가,
+// 녹음하지 않을 때는 꺼 두기만 해요 (enabled=false: 실제로 소리를 받지 않고 마이크 표시도 꺼져요).
+const mic = {
+  stream: null,
+  alive() { return !!this.stream?.getAudioTracks().some((t) => t.readyState === "live"); },
+  async get() {
+    if (this.alive()) {
+      this.enable(true);
+      dbg("마이크 다시 사용 (허락 다시 안 물어봄)");
+      return this.stream;
+    }
+    dbg("마이크 getUserMedia 요청");
+    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    return this.stream;
+  },
+  enable(v) { this.stream?.getAudioTracks().forEach((t) => { t.enabled = v; }); },
+  release() {
+    if (IS_IOS && this.alive()) { this.enable(false); return; }
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.stream = null;
+  },
+};
+
 async function startMedia() {
   try {
-    dbg("마이크 getUserMedia 요청");
-    rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-    if (!rec.on) return rec.stream.getTracks().forEach((t) => t.stop());
+    rec.stream = await mic.get();
+    if (!rec.on) return mic.release();
     const track = rec.stream.getAudioTracks()[0];
     dbg(`마이크 연결됨: ${track?.label || "?"} (${track?.readyState})`);
     if (track) {
@@ -476,6 +499,7 @@ async function keepAwake() {
 }
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && rec.on) {
+    dbg(`앱으로 돌아옴 (마이크 ${mic.alive() ? "살아 있음" : "끊김"})`);
     keepAwake();
     if (!rec.srOff) try { rec.recognizer.start(); } catch {}
   }
@@ -494,7 +518,7 @@ async function stopRecording({ discard = false } = {}) {
       try { rec.media.stop(); } catch {}
     }
     meter.stop();
-    rec.stream?.getTracks().forEach((t) => t.stop());
+    mic.release();
     rec.media = rec.stream = null;
     rec.wake?.release?.().catch(() => {});
     const id = rec.meeting.id;
@@ -515,7 +539,7 @@ async function stopRecording({ discard = false } = {}) {
     await new Promise((ok) => { rec.media.addEventListener("stop", ok, { once: true }); rec.media.stop(); });
     await new Promise((ok) => setTimeout(ok, 300)); // 마지막 조각 저장 대기
   }
-  rec.stream?.getTracks().forEach((t) => t.stop());
+  mic.release();
   rec.media = rec.stream = null;
   rec.wake?.release?.().catch(() => {});
   rec.meeting.duration = elapsed();
