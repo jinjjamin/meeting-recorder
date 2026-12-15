@@ -437,6 +437,7 @@ const meter = {
     this.last = 0;
     const loop = (now) => {
       this.raf = requestAnimationFrame(loop);
+      if (rec.pausedAt) return; // 일시정지 중에는 그래프도 그 자리에서 멈춰요
       if (now - this.last < 60) return; // 1초에 약 16칸
       this.last = now;
       this.levels.push(this.read());
@@ -916,7 +917,7 @@ for (const ev of ["gesturestart", "gesturechange", "gestureend"]) {
 
 // ------------------------------------------------------------ 시작
 // 앱 버전: 고칠 때마다 sw.js의 CACHE 번호와 같이 올려요. 설정 맨 아래에 보여서 새 버전인지 알 수 있어요.
-const APP_VERSION = 14;
+const APP_VERSION = 15;
 $("ver").textContent = `앱 버전 ${APP_VERSION}`;
 
 // 홈 화면 앱은 껐다 켜도 옛 화면을 그대로 띄울 때가 많아서,

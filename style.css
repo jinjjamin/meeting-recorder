@@ -156,3 +156,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outl
   max-width: calc(100% - 32px);
 }
 @media (prefers-reduced-motion: reduce) { .rec-btn span, .dot { animation: none; } }
+
+/* 만든 사람 표시: 모든 화면 오른쪽 아래, 버튼 아래 여백 안에 작게 (누르는 데 방해 안 되게) */
+.sign {
+  position: fixed; right: 12px; bottom: max(2px, calc(env(safe-area-inset-bottom) - 22px)); z-index: 15;
+  font-size: 10px; line-height: 10px; letter-spacing: .02em; color: var(--mute); opacity: .7;
+  pointer-events: none; user-select: none; -webkit-user-select: none;
+}
