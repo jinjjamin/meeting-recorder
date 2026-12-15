@@ -89,6 +89,7 @@ function show(view) {
   window.scrollTo(0, 0);
 }
 async function route() {
+  if (pendingReload && !rec.on) return location.reload(); // 녹음 중에 받은 새 버전은 녹음이 끝난 뒤에 적용
   const h = location.hash;
   if (h === "#rec" && rec.on) return show("v-rec");
   if (h.startsWith("#m-")) {
@@ -914,7 +915,25 @@ for (const ev of ["gesturestart", "gesturechange", "gestureend"]) {
 // 빠른 두 번 탭 확대는 style.css의 touch-action: manipulation 이 막아요 (탭 자체는 그대로 눌려요)
 
 // ------------------------------------------------------------ 시작
+// 앱 버전: 고칠 때마다 sw.js의 CACHE 번호와 같이 올려요. 설정 맨 아래에 보여서 새 버전인지 알 수 있어요.
+const APP_VERSION = 14;
+$("ver").textContent = `앱 버전 ${APP_VERSION}`;
+
+// 홈 화면 앱은 껐다 켜도 옛 화면을 그대로 띄울 때가 많아서,
+// 앱을 열거나 돌아올 때마다 새 버전이 있는지 확인하고, 있으면 (녹음 중이 아닐 때) 알아서 새로고침해요.
+let pendingReload = false;
 if ("serviceWorker" in navigator && location.protocol === "https:") {
-  navigator.serviceWorker.register("sw.js").catch(() => {});
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") reg.update().catch(() => {});
+    });
+  }).catch(() => {});
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController) return; // 처음 설치될 때는 새로고침할 필요 없어요
+    dbg("새 버전 받음");
+    if (rec.on) pendingReload = true; // 녹음은 절대 끊지 않아요. 끝나고 목록으로 가면 새로고침
+    else location.reload();
+  });
 }
 route();
