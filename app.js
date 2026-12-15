@@ -165,10 +165,52 @@ const rec = {
   on: false, meeting: null, t0: 0, timer: null, recognizer: null, phraseStart: null,
   media: null, stream: null, chunkIndex: 0, wake: null, lastResult: 0, saveTimer: null,
 };
-const elapsed = () => (Date.now() - rec.t0) / 1000;
+// 회의 시간: 일시정지한 동안은 세지 않아요 (녹음 파일에도 그동안은 안 들어가서 시간이 서로 맞아요)
+const elapsed = () => ((rec.pausedAt || Date.now()) - rec.t0) / 1000;
 
 $("b-start").addEventListener("click", startRecording);
 $("b-stop").addEventListener("click", () => stopRecording());
+$("b-pause").addEventListener("click", () => (rec.pausedAt ? resumeRecording() : pauseRecording()));
+
+function saveInterim() {
+  const last = $("interim").textContent.trim();
+  if (last) addSegment(rec.phraseStart ?? elapsed(), last);
+  $("interim").textContent = "";
+  rec.phraseStart = null;
+}
+function showPaused(p) {
+  $("v-rec").classList.toggle("paused", p);
+  $("b-pause").classList.toggle("on", p);
+  $("b-pause").textContent = p ? "● 다시 녹음" : "❚❚ 일시정지";
+}
+
+function pauseRecording() {
+  if (!rec.on || rec.pausedAt) return;
+  saveInterim(); // 멈추기 전에 듣던 말은 살려요
+  rec.pausedAt = Date.now();
+  dbg("일시정지");
+  const r = rec.recognizer;
+  rec.recognizer = null; // 멈춘 동안은 받아쓰기를 다시 켜지 않게
+  try { r?.abort(); } catch {}
+  if (rec.media?.state === "recording") try { rec.media.pause(); } catch (err) { dbg("녹음 일시정지 실패 " + err.message); }
+  showPaused(true);
+  setState("일시정지됨");
+  putMeeting(rec.meeting);
+}
+
+function resumeRecording() {
+  if (!rec.on || !rec.pausedAt) return;
+  rec.t0 += Date.now() - rec.pausedAt; // 멈춘 시간만큼 뒤로 밀어서 회의 시간이 이어지게
+  rec.pausedAt = 0;
+  dbg("다시 녹음");
+  if (rec.media?.state === "paused") try { rec.media.resume(); } catch (err) { dbg("녹음 다시 시작 실패 " + err.message); }
+  rec.lastResult = Date.now();
+  rec.srRestarts = 0;
+  showPaused(false);
+  setState("듣는 중");
+  // 받아쓰기는 버튼을 누른 순간에 새로 켜야 아이폰에서도 허용돼요
+  if (!rec.srOff) startRecognizer();
+}
 
 
 // 취소: 실수로 누르지 않게 두 번 눌러야 해요. 취소하면 아무것도 저장하지 않아요.
@@ -196,6 +238,7 @@ function startRecording() {
     segments: [], summary: "", hasAudio: false, audioOffset: 0, mime: "",
   };
   resetCancel();
+  rec.pausedAt = 0; showPaused(false);
   rec.on = true; rec.t0 = Date.now(); rec.phraseStart = null; rec.chunkIndex = 0; rec.lastResult = Date.now();
   rec.srOff = false; rec.srErrors = 0; rec.mediaFailed = false;
   rec.srRestarts = 0; rec.srLastEvent = Date.now(); rec.srHeard = false; rec.srGotText = false;
@@ -342,6 +385,7 @@ async function startMedia() {
     };
     m.start(5000); // 5초마다 저장 → 앱이 갑자기 꺼져도 대부분 남아요
     rec.media = m;
+    if (rec.pausedAt) try { m.pause(); } catch {} // 마이크를 기다리는 사이에 일시정지를 눌렀으면
   } catch (err) {
     dbg("마이크 실패 " + (err.name || "") + " " + (err.message || ""));
     rec.mediaFailed = true;
@@ -451,6 +495,7 @@ function addSegment(start, text) {
 function tick() {
   const now = Date.now();
   $("rec-time").textContent = fmt(elapsed());
+  if (rec.pausedAt) return $("mic-state").textContent = settings.audio ? "🎤 일시정지 중 (녹음 안 하는 중)" : "";
 
   // 마이크(다시 듣기용 녹음) 상태 표시
   if (settings.audio) {
@@ -495,7 +540,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && rec.on) {
     dbg(`앱으로 돌아옴 (마이크 ${mic.alive() ? "살아 있음" : "끊김"})`);
     keepAwake();
-    if (!rec.srOff) try { rec.recognizer.start(); } catch {}
+    if (!rec.srOff && !rec.pausedAt) try { rec.recognizer.start(); } catch {}
   }
 });
 

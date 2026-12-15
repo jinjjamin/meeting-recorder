@@ -1,5 +1,5 @@
 // 오프라인에서도 앱 화면이 열리도록 기본 파일을 저장해 둡니다.
-const CACHE = "meeting-v12";
+const CACHE = "meeting-v13";
 const FILES = ["./", "index.html", "style.css", "app.js", "icon.svg", "icon-192.png", "icon-512.png",
   "apple-touch-icon.png", "manifest.webmanifest"];
 
