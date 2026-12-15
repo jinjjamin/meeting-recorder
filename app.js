@@ -300,20 +300,19 @@ function restartRecognizer(reason) {
 }
 
 // 아이폰 홈 화면 앱은 마이크를 완전히 놓아 버리면, 다음에 쓸 때 허락을 다시 물어봐요.
-// 그래서 아이폰에서는 한 번 받은 마이크를 앱이 열려 있는 동안 쥐고 있다가,
-// 녹음하지 않을 때는 꺼 두기만 해요 (enabled=false: 실제로 소리를 받지 않고 마이크 표시도 꺼져요).
+// 그래서 아이폰에서는 녹음이 끝나도 마이크를 꺼 둔 채로 쥐고 있어요 (enabled=false: 소리를 받지 않아요).
+// 단, 꺼 뒀던 마이크를 다시 켜면 아이폰에서 소리가 안 들어오는 일이 있어서,
+// 녹음할 때마다 새 마이크를 받고 (옛것을 쥔 채로 받아서 허락을 다시 묻지 않게) 옛것은 그다음에 놓아요.
 const mic = {
   stream: null,
   alive() { return !!this.stream?.getAudioTracks().some((t) => t.readyState === "live"); },
   async get() {
-    if (this.alive()) {
-      this.enable(true);
-      dbg("마이크 다시 사용 (허락 다시 안 물어봄)");
-      return this.stream;
-    }
-    dbg("마이크 getUserMedia 요청");
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-    return this.stream;
+    const old = this.stream;
+    dbg(`마이크 getUserMedia 요청 (쥐고 있던 마이크 ${this.alive() ? "있음" : "없음"})`);
+    const fresh = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    old?.getTracks().forEach((t) => t.stop());
+    this.stream = fresh;
+    return fresh;
   },
   enable(v) { this.stream?.getAudioTracks().forEach((t) => { t.enabled = v; }); },
   release() {
