@@ -615,6 +615,33 @@ const transcriptText = (m) => m.segments.map((s) => `[${fmt(s.start)}] ${s.text}
 
 $("b-copy-tr").addEventListener("click", () => copy(transcriptText(cur), "받아쓰기를 복사했어요."));
 
+// 녹음 파일 보내기: PC로 옮겨서 더 정확한 받아쓰기(Whisper)를 하려고 파일로 꺼내요
+// (아이폰은 버튼을 누른 순간에 바로 공유 창을 열어야 해서, 파일은 회의를 열 때 미리 만들어 둬요)
+let curFile = null;
+function audioFile(m, chunks) {
+  const type = (m.mime || chunks[0].type || "audio/webm").split(";")[0];
+  const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
+  const d = new Date(m.started);
+  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  const safe = m.title.replace(/[\\/:*?"<>|]/g, " ").trim().slice(0, 40);
+  return new File(chunks, `${stamp} ${safe}.${ext}`, { type });
+}
+$("b-export").addEventListener("click", async () => {
+  const file = curFile;
+  if (!cur || !file) return toast("이 회의는 녹음 파일이 없어요.");
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: cur.title }); }
+    catch (err) { if (err.name !== "AbortError") toast("보내지 못했어요: " + err.message); }
+    return;
+  }
+  // 공유 창이 없는 브라우저는 파일로 내려받아요
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+});
+
 let delArmed = false, delTimer;
 function resetDelete() { delArmed = false; $("b-del").textContent = "회의 삭제"; }
 $("b-del").addEventListener("click", async () => {
@@ -640,9 +667,13 @@ const audio = $("audio");
 async function loadAudio(m) {
   stopPlayer();
   $("player").hidden = true;
+  $("b-export").hidden = true;
+  curFile = null;
   if (!m.hasAudio) return;
   const chunks = (await getChunks(m.id)).sort((a, b) => a.i - b.i).map((c) => c.blob);
   if (!chunks.length) return;
+  curFile = audioFile(m, chunks);
+  $("b-export").hidden = false;
   audioUrl = URL.createObjectURL(new Blob(chunks, { type: m.mime || chunks[0].type }));
   audio.src = audioUrl;
   $("player").hidden = false;
