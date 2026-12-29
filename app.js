@@ -206,7 +206,7 @@ function resumeRecording() {
   dbg("다시 녹음");
   if (rec.media?.state === "paused") try { rec.media.resume(); } catch (err) { dbg("녹음 다시 시작 실패 " + err.message); }
   rec.lastResult = Date.now();
-  rec.srRestarts = 0;
+  rec.srRestarts = 0; rec.srRest = false;
   showPaused(false);
   setState("듣는 중");
   // 받아쓰기는 버튼을 누른 순간에 새로 켜야 아이폰에서도 허용돼요
@@ -241,7 +241,8 @@ function startRecording() {
   resetCancel();
   rec.pausedAt = 0; showPaused(false);
   rec.on = true; rec.t0 = Date.now(); rec.phraseStart = null; rec.chunkIndex = 0; rec.lastResult = Date.now();
-  rec.srOff = false; rec.srErrors = 0; rec.mediaFailed = false;
+  // srOff: 허락이 없어서 아예 못 씀 / srRest: 응답이 없어서 잠시 쉬는 중 (1분마다 다시 연결해 봐요)
+  rec.srOff = false; rec.srRest = false; rec.srErrors = 0; rec.mediaFailed = false;
   rec.srRestarts = 0; rec.srLastEvent = Date.now(); rec.srHeard = false; rec.srGotText = false;
   rec.micMuted = false; rec.micEnded = false; rec.audioBytes = 0; rec.media = null; rec.stream = null;
   dbg(`--- 녹음 시작 (녹음 저장 ${settings.audio ? "켬" : "끔"})`);
@@ -280,6 +281,7 @@ function startRecognizer() {
     rec.srRestarts = 0;
     rec.lastResult = Date.now();
     rec.srErrors = 0;
+    if (rec.srRest) { rec.srRest = false; dbg("받아쓰기 되살아남"); setState("듣는 중"); }
     let interim = "";
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const res = e.results[i];
@@ -298,7 +300,9 @@ function startRecognizer() {
   r.onerror = (e) => {
     if (rec.recognizer !== r) return;
     alive("error " + e.error);
-    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+    if ((e.error === "not-allowed" || e.error === "service-not-allowed") && rec.srHeard) {
+      restRecognizer("도중에 거절됨"); // 처음엔 됐으니 허락 문제가 아니에요. 회의를 버리지 않고 나중에 다시 해봐요
+    } else if (e.error === "not-allowed" || e.error === "service-not-allowed") {
       // 받아쓰기가 안 돼도 녹음이 되면 계속 녹음해요 (다시 듣기가 우선)
       rec.srOff = true;
       if (rec.media) {
@@ -308,11 +312,9 @@ function startRecognizer() {
         toast("마이크 사용이 허용되지 않았어요. 설정 앱 → Safari(또는 Chrome) → 마이크를 허용해 주세요.", 6000);
       }
     } else if (e.error === "audio-capture") {
-      // 녹음과 마이크를 다투는 경우: 몇 번 실패하면 받아쓰기를 쉬고 녹음만 해요
-      if (++rec.srErrors >= 3 && rec.media) {
-        rec.srOff = true;
-        setState("받아쓰기 안 됨 · 녹음은 계속돼요");
-      } else setState("마이크를 쓸 수 없어요");
+      // 녹음과 마이크를 다투는 경우: 몇 번 실패하면 받아쓰기를 잠시 쉬고 녹음만 해요
+      if (++rec.srErrors >= 3 && rec.media) restRecognizer("마이크를 못 씀");
+      else setState("마이크를 쓸 수 없어요");
     } else if (e.error === "network") {
       setState("인터넷 연결 확인 필요");
     }
@@ -321,9 +323,9 @@ function startRecognizer() {
     if (rec.recognizer !== r) return;
     alive("end");
     // 브라우저가 조용하면 알아서 멈추기 때문에, 녹음 중이면 계속 다시 켜요
-    if (!rec.on || rec.srOff) return;
+    if (!rec.on || rec.srOff || rec.srRest) return; // 쉬는 중이면 tick이 1분 뒤에 다시 켜요
     setTimeout(() => {
-      if (!rec.on || rec.recognizer !== r) return;
+      if (!rec.on || rec.srRest || rec.recognizer !== r) return;
       try { r.start(); } catch (err) { dbg("받아쓰기 재시작 실패 " + err.message); }
     }, 200);
   };
@@ -340,7 +342,16 @@ function restartRecognizer(reason) {
   rec.recognizer = null; // 옛것의 이벤트는 무시
   try { old?.abort(); } catch {}
   rec.srRestarts = (rec.srRestarts || 0) + 1;
+  rec.srRest = false;
   startRecognizer();
+}
+
+// 여러 번 다시 켜도 안 되면 잠시 쉬어요. 늦게 살아나는 경우가 있어서 지금 것은 끄지 않고 그대로 둬요
+function restRecognizer(reason) {
+  dbg("받아쓰기 잠시 쉼 (1분 뒤 다시 연결): " + reason);
+  rec.srRest = true;
+  rec.srLastEvent = Date.now();
+  setState(rec.media ? "받아쓰기 멈춤 · 녹음은 계속돼요" : "받아쓰기 멈춤 · 곧 다시 연결해요");
 }
 
 // 녹음할 때마다 새 마이크를 받고, 끝나면 완전히 놓아요.
@@ -373,7 +384,8 @@ async function startMedia() {
       track.onended = () => { dbg("마이크 ended"); rec.micEnded = true; };
     }
     const mime = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
-    const m = new MediaRecorder(rec.stream, mime ? { mimeType: mime } : undefined);
+    // 음질을 안 정하면 1시간에 90MB가 넘기도 해서, 말소리에 충분한 64kbps로 (1시간에 약 30MB)
+    const m = new MediaRecorder(rec.stream, { audioBitsPerSecond: 64000, ...(mime && { mimeType: mime }) });
     const meeting = rec.meeting;
     try { meter.attach(rec.stream); } catch (err) { dbg("그래프 연결 실패 " + err.message); }
     m.onstart = () => { dbg("녹음 시작 " + m.mimeType); meeting.audioOffset = elapsed(); meeting.hasAudio = true; meeting.mime = m.mimeType; putMeeting(meeting); };
@@ -431,6 +443,10 @@ const meter = {
   recentMax(sec) {
     const n = Math.round(sec * 16);
     return this.levels.slice(-n).reduce((a, b) => Math.max(a, b), 0);
+  },
+  // 최근 3초 중 0.5초 넘게 또렷한 소리(-45dB 이상)가 있었는지: 잠깐 나는 소음은 말소리로 치지 않아요
+  hearsSpeech() {
+    return this.levels.slice(-48).filter((v) => v > 0.3).length >= 8;
   },
   start() {
     this.levels = [];
@@ -516,14 +532,12 @@ function tick() {
   // 받아쓰기 지킴이: 말소리는 들리는데 받아쓰기가 한참 아무 신호가 없으면 다시 연결해요
   if (!rec.srOff) {
     const quiet = now - (rec.srLastEvent || now);
-    const speaking = meter.analyser ? meter.recentMax(3) > 0.2 : true;
-    if (quiet > 12000 && speaking) {
-      if ((rec.srRestarts || 0) >= 3 && rec.media) {
-        rec.srOff = true;
-        dbg("받아쓰기 계속 응답 없음 → 녹음만 계속");
-        try { rec.recognizer?.abort(); } catch {}
-        setState("받아쓰기 안 됨 · 녹음은 계속돼요");
-        toast("이 휴대폰에서는 받아쓰기가 녹음과 같이 안 돼요. 녹음은 계속되고 있어요.", 5000);
+    // 작은 소리만 들릴 때는 말소리인지 확실하지 않아서 더 오래(45초) 기다려 봐요
+    const speaking = !meter.analyser || meter.hearsSpeech() || (quiet > 45000 && meter.recentMax(3) > 0.2);
+    if (quiet > (rec.srRest ? 60000 : 12000) && speaking) {
+      if (!rec.srRest && (rec.srRestarts || 0) >= 3 && rec.media) {
+        if (rec.srRestarts === 3) toast("받아쓰기가 응답하지 않아요. 녹음은 계속되고, 받아쓰기는 1분마다 다시 연결해 볼게요.", 5000);
+        restRecognizer("계속 응답 없음");
       } else {
         restartRecognizer(`${Math.round(quiet / 1000)}초 동안 응답 없음`);
         setState("받아쓰기 다시 연결 중…");
@@ -531,7 +545,7 @@ function tick() {
       return;
     }
   }
-  if (!rec.srOff && now - rec.lastResult > 30000) setState("조용함 (계속 듣는 중)");
+  if (!rec.srOff && !rec.srRest && now - rec.lastResult > 30000) setState("조용함 (계속 듣는 중)");
 }
 function setState(t) { $("rec-state").textContent = t; }
 
@@ -931,7 +945,7 @@ for (const ev of ["gesturestart", "gesturechange", "gestureend"]) {
 
 // ------------------------------------------------------------ 시작
 // 앱 버전: 고칠 때마다 sw.js의 CACHE 번호와 같이 올려요. 설정 맨 아래에 보여서 새 버전인지 알 수 있어요.
-const APP_VERSION = 16;
+const APP_VERSION = 17;
 $("ver").textContent = `앱 버전 ${APP_VERSION}`;
 
 // 홈 화면 앱은 껐다 켜도 옛 화면을 그대로 띄울 때가 많아서,
