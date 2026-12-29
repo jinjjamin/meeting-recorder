@@ -112,6 +112,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outl
 /* 상세 */
 .title-in { flex: 1; border: 0; background: none; font-size: 20px; font-weight: 800; padding: 6px 4px; border-radius: 8px; }
 .title-in:focus { background: var(--card); outline: none; }
+#audio-row { margin: 8px 0 12px; }
 .tabs { display: flex; gap: 4px; margin: 8px 16px; padding: 4px; background: var(--card); border-radius: 12px; }
 .tab { flex: 1; height: 40px; border-radius: 9px; color: var(--mute); font-weight: 700; }
 .tab.on { background: var(--bg); color: var(--ink); box-shadow: 0 1px 3px #0002; }
