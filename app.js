@@ -673,20 +673,34 @@ function audioFile(m, chunks) {
   const safe = m.title.replace(/[\\/:*?"<>|]/g, " ").trim().slice(0, 40);
   return new File(chunks, `${stamp} ${safe}.${ext}`, { type });
 }
-$("b-export").addEventListener("click", async () => {
-  const file = curFile;
-  if (!cur || !file) return toast("이 회의는 녹음 파일이 없어요.");
-  if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: cur.title }); }
-    catch (err) { if (err.name !== "AbortError") toast("보내지 못했어요: " + err.message); }
-    return;
-  }
-  // 공유 창이 없는 브라우저는 파일로 내려받아요
+const canShareFile = (file) => !!navigator.canShare?.({ files: [file] });
+async function shareFile(file) {
+  try { await navigator.share({ files: [file], title: cur.title }); }
+  catch (err) { if (err.name !== "AbortError") toast("보내지 못했어요: " + err.message); }
+}
+function downloadFile(file) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(file);
   a.download = file.name;
+  document.body.append(a);
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000); // 긴 녹음도 다 저장될 때까지 넉넉히 기다려요
+  toast("녹음 파일을 다운로드해요. '다운로드' 폴더를 확인하세요.");
+}
+$("b-export").addEventListener("click", () => {
+  if (!cur || !curFile) return toast("이 회의는 녹음 파일이 없어요.");
+  // 공유 창이 없는 브라우저는 파일로 내려받아요
+  return canShareFile(curFile) ? shareFile(curFile) : downloadFile(curFile);
+});
+$("b-download").addEventListener("click", () => {
+  if (!cur || !curFile) return toast("이 회의는 녹음 파일이 없어요.");
+  // 아이폰 홈 화면 앱은 바로 내려받기가 불안정해서, 공유 창의 '파일에 저장'으로 저장해요
+  if (navigator.standalone && canShareFile(curFile)) {
+    toast("공유 창에서 '파일에 저장'을 누르세요.", 5000);
+    return shareFile(curFile);
+  }
+  downloadFile(curFile);
 });
 
 let delArmed = false, delTimer;
@@ -714,13 +728,13 @@ const audio = $("audio");
 async function loadAudio(m) {
   stopPlayer();
   $("player").hidden = true;
-  $("b-export").hidden = true;
+  $("b-export").hidden = $("b-download").hidden = true;
   curFile = null;
   if (!m.hasAudio) return;
   const chunks = (await getChunks(m.id)).sort((a, b) => a.i - b.i).map((c) => c.blob);
   if (!chunks.length) return;
   curFile = audioFile(m, chunks);
-  $("b-export").hidden = false;
+  $("b-export").hidden = $("b-download").hidden = false;
   audioUrl = URL.createObjectURL(new Blob(chunks, { type: m.mime || chunks[0].type }));
   audio.src = audioUrl;
   $("player").hidden = false;
@@ -917,7 +931,7 @@ for (const ev of ["gesturestart", "gesturechange", "gestureend"]) {
 
 // ------------------------------------------------------------ 시작
 // 앱 버전: 고칠 때마다 sw.js의 CACHE 번호와 같이 올려요. 설정 맨 아래에 보여서 새 버전인지 알 수 있어요.
-const APP_VERSION = 15;
+const APP_VERSION = 16;
 $("ver").textContent = `앱 버전 ${APP_VERSION}`;
 
 // 홈 화면 앱은 껐다 켜도 옛 화면을 그대로 띄울 때가 많아서,
