@@ -383,7 +383,10 @@ async function startMedia() {
       track.onunmute = () => { dbg("마이크 unmute"); rec.micMuted = false; };
       track.onended = () => { dbg("마이크 ended"); rec.micEnded = true; };
     }
-    const mime = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
+    // 아이폰은 webm으로 녹음하면 파일 앱이나 카카오톡에서 안 열려서 m4a로 녹음해요
+    const types = IS_IOS ? ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/webm;codecs=opus", "audio/webm"]
+      : ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"];
+    const mime = types.find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
     // 음질을 안 정하면 1시간에 90MB가 넘기도 해서, 말소리에 충분한 64kbps로 (1시간에 약 30MB)
     const m = new MediaRecorder(rec.stream, { audioBitsPerSecond: 64000, ...(mime && { mimeType: mime }) });
     const meeting = rec.meeting;
@@ -713,13 +716,55 @@ function downloadFile(file, notice = true) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000); // 긴 녹음도 다 저장될 때까지 넉넉히 기다려요
   if (notice) toast("녹음 파일을 다운로드해요. '다운로드' 폴더를 확인하세요.");
 }
+
+// 아이폰에서 webm으로 녹음된 예전 회의는, 내보내기 전에 m4a로 바꿔요 (저장된 원본은 그대로 둬요)
+// 공유 창은 버튼을 누른 순간에만 열 수 있어서, 다 바꾼 뒤에 한 번 더 누르게 해요
+let converting = false;
+const setDownloadLabel = (t = "녹음 파일 다운로드") => { $("b-download").textContent = t; };
+const needsConvert = () => IS_IOS && curFile.type.includes("webm") && !curFile.convertFailed;
+async function convertCurrent() {
+  if (converting) return toast("파일을 바꾸는 중이에요. 잠시만 기다려 주세요.");
+  const src = curFile, left = () => curFile !== src; // 다른 화면으로 가면 그만둬요
+  let wake = null, done = false;
+  converting = true;
+  setDownloadLabel("준비 중… 0%");
+  toast("아이폰에서 열리는 파일로 바꾸고 있어요. 화면을 켠 채로 기다려 주세요.", 5000);
+  dbg("m4a로 바꾸기 시작 " + fileInfo(src));
+  try {
+    wake = await navigator.wakeLock?.request("screen").catch(() => null);
+    const { canConvert, webmToM4a } = await import("./convert.js");
+    if (!canConvert()) throw new Error("이 아이폰 버전은 변환을 지원하지 않아요");
+    const res = await webmToM4a(src, {
+      cancelled: left,
+      onProgress: (p) => { if (!left()) setDownloadLabel(`준비 중… ${Math.floor(p * 100)}%`); },
+    });
+    if (!res || left()) return dbg("m4a로 바꾸기 그만둠");
+    curFile = new File([res.blob], src.name.replace(/\.webm$/, ".m4a"), { type: "audio/mp4" });
+    done = true;
+    dbg(`m4a로 바꾸기 끝 ${fileInfo(curFile)} ${Math.round(res.duration)}초`);
+    toast("준비됐어요! 버튼을 한 번 더 누르세요.", 6000);
+  } catch (err) {
+    dbg(`m4a로 바꾸기 실패 ${err.name} ${err.message}`);
+    if (left()) return;
+    src.convertFailed = true;
+    toast("파일을 바꾸지 못했어요. 한 번 더 누르면 원본(webm)을 보내요.", 6000);
+  } finally {
+    converting = false;
+    wake?.release?.().catch(() => {});
+    if (done) setDownloadLabel("✓ 눌러서 저장하기");
+    else if (!left()) setDownloadLabel();
+  }
+}
+
 $("b-export").addEventListener("click", () => {
   if (!cur || !curFile) return toast("이 회의는 녹음 파일이 없어요.");
+  if (needsConvert()) return convertCurrent();
   // 공유 창이 없는 브라우저는 파일로 내려받아요
   return canShareFile(curFile) ? shareFile(curFile) : downloadFile(curFile);
 });
 $("b-download").addEventListener("click", () => {
   if (!cur || !curFile) return toast("이 회의는 녹음 파일이 없어요.");
+  if (needsConvert()) return convertCurrent();
   // 아이폰은 (Safari든 홈 화면 앱이든) 바로 내려받기가 잘 안 돼서, 공유 창의 '파일에 저장'으로 저장해요
   if (IS_IOS && canShareFile(curFile)) {
     toast("공유 창에서 '파일에 저장'을 누르세요.", 5000);
@@ -759,6 +804,7 @@ async function loadAudio(m) {
   const chunks = (await getChunks(m.id)).sort((a, b) => a.i - b.i).map((c) => c.blob);
   if (!chunks.length) return;
   curFile = audioFile(m, chunks);
+  setDownloadLabel();
   $("audio-row").hidden = false;
   audioUrl = URL.createObjectURL(new Blob(chunks, { type: m.mime || chunks[0].type }));
   audio.src = audioUrl;
@@ -775,6 +821,7 @@ async function loadAudio(m) {
   });
 }
 function stopPlayer() {
+  curFile = null; // 회의 화면을 떠나면 파일 바꾸기도 멈춰요
   audio.pause();
   if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; audio.removeAttribute("src"); audio.load(); }
 }
@@ -956,7 +1003,7 @@ for (const ev of ["gesturestart", "gesturechange", "gestureend"]) {
 
 // ------------------------------------------------------------ 시작
 // 앱 버전: 고칠 때마다 sw.js의 CACHE 번호와 같이 올려요. 설정 맨 아래에 보여서 새 버전인지 알 수 있어요.
-const APP_VERSION = 18;
+const APP_VERSION = 19;
 $("ver").textContent = `앱 버전 ${APP_VERSION}`;
 
 // 홈 화면 앱은 껐다 켜도 옛 화면을 그대로 띄울 때가 많아서,
