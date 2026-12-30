@@ -40,6 +40,12 @@
   <div class="hero">
     <button id="b-start" class="rec-btn" aria-label="녹음 시작"><span></span></button>
     <p class="hero-t">눌러서 회의 녹음 시작</p>
+    <div id="rec-langs" class="langs" role="group" aria-label="말하는 언어">
+      <button data-lang="ko">한국어</button>
+      <button data-lang="en">English</button>
+      <button data-lang="ja">日本語</button>
+    </div>
+    <p id="rec-lang-note" class="note"></p>
     <p id="support-note" class="note"></p>
   </div>
   <h2 class="sub">지난 회의</h2>
@@ -92,6 +98,19 @@
   </div>
 
   <div id="p-tr" class="panel">
+    <div id="langs" class="langs" role="group" aria-label="번역">
+      <button data-lang="" class="on">원문</button>
+      <button data-lang="ko">한국어 번역</button>
+    </div>
+    <div id="tl-box" class="paste" hidden>
+      <p id="tl-note" class="note"></p>
+      <div class="row">
+        <button id="b-tl-share" class="primary">Claude로 보내서 번역하기</button>
+        <button id="b-tl-key" class="ghost">API 키 넣기</button>
+      </div>
+      <textarea id="tl-in" rows="4" placeholder="Claude가 준 번역을 전부 복사해서 여기에 붙여넣으세요"></textarea>
+      <div class="row"><button id="b-tl-save" class="primary">번역 저장</button><button id="b-tl-cancel" class="ghost">닫기</button></div>
+    </div>
     <p id="tr-hint" class="note pad"></p>
     <ol id="lines" class="lines tap"></ol>
     <div class="row pad">
@@ -133,7 +152,7 @@
     <p class="note">켜두면 회의 소리가 저장돼서 나중에 다시 들을 수 있어요. 일부 휴대폰에서는 녹음하는 동안 글자로 받아쓰기가 멈출 수 있는데, 그래도 녹음은 계속돼요.</p>
     <label for="s-key">Claude API 키 (선택)</label>
     <input id="s-key" type="password" autocomplete="off" placeholder="sk-ant-...">
-    <p class="note">'앱에서 바로 요약'에만 쓰여요. 이 휴대폰 브라우저에만 저장돼요.</p>
+    <p class="note">'앱에서 바로 요약'과 번역 버튼에만 쓰여요. 이 휴대폰 브라우저에만 저장돼요.</p>
     <div class="row"><button id="b-s-save" class="primary">저장</button><button id="b-s-close" class="ghost">닫기</button></div>
     <button id="b-log" class="ghost">문제 기록 복사</button>
     <p class="note">녹음이 잘 안 될 때 눌러서 복사한 뒤 개발자에게 보내주세요. 마이크·받아쓰기 상태만 적혀 있고, 회의 내용은 들어있지 않아요.</p>
